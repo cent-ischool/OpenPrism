@@ -116,7 +116,37 @@ jobs:
           python3 -m py_compile deploy/bootstrap/s3-init.py && echo "syntax ok: s3-init.py"
           shellcheck -S warning deploy/bootstrap/*.sh deploy/smoke-release.sh deploy/diagnose.sh deploy/seal-secrets.sh
 
+  # Test selection (CF-287): which tests of the django suite (.agentforge/app.yaml `tests:`) the change needs.
+  # Pull requests and task-branch pushes run the selected tests; pushes to the default branch, release/** and group/**
+  # (and manual runs) run everything. scripts/forge_select_tests.py is the same code ClusterFlock's test rounds use.
+  select:
+    runs-on: ${{ github.repository_owner == 'cent-ischool' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-cent' || 'ubuntu-latest' }}
+    outputs:
+      django: ${{ steps.pick.outputs.django }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: ./.github/actions/runner-tools
+        with: {tools: pyyaml}
+      - id: pick
+        env:
+          BASE: ${{ github.base_ref || github.event.repository.default_branch }}
+          REF: ${{ github.ref_name }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          for suite in django; do
+            case "$GITHUB_EVENT_NAME:$REF" in
+              push:"$DEFAULT"|push:release/*|push:group/*|workflow_dispatch:*) out=ALL ;;
+              *) out=$(python3 scripts/forge_select_tests.py --suite "$suite" --base "origin/$BASE") ;;
+            esac
+            echo "$suite: $out"
+            echo "$suite=$out" >> "$GITHUB_OUTPUT"
+          done
+
   api-tests:
+    needs: select
+    if: needs.select.outputs.django != 'NONE'
     runs-on: ${{ github.repository_owner == 'cent-ischool' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-cent' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -124,7 +154,23 @@ jobs:
         with: {tools: compose}
       - uses: ./.github/actions/stack
         with: {services: postgres redis garage api}
-      - run: docker compose run --rm api python manage.py test --noinput
+      - name: Test
+        env:
+          SELECTED: ${{ needs.select.outputs.django }}
+        run: |
+          set -euo pipefail
+          # ALL: the whole suite. Otherwise the selected test files become Django test labels; a path that is not a
+          # file fails the job rather than being skipped.
+          labels=""
+          if [ "$SELECTED" != ALL ]; then
+            for p in $SELECTED; do
+              p=${p#apps/api/}
+              [ -f "apps/api/$p" ] || { echo "::error::selected test not found: $p"; exit 1; }
+              labels="$labels $(echo "${p%.py}" | tr / .)"
+            done
+          fi
+          # shellcheck disable=SC2086
+          docker compose run --rm api python manage.py test --noinput $labels
       - if: failure()
         run: docker compose logs --no-color > compose.log
       - if: failure()
@@ -132,6 +178,9 @@ jobs:
         with: {name: api-tests-logs, path: compose.log}
 
   ai-tests:
+    # The AI-worker suite is the `ai` app's tests, which the django suite includes: skip it when nothing it covers changed.
+    needs: select
+    if: needs.select.outputs.django != 'NONE'
     runs-on: ${{ github.repository_owner == 'cent-ischool' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-cent' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
