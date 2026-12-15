@@ -18,7 +18,7 @@ OpenPrism is a set of containers, orchestrated locally by Docker Compose and in 
 
 | Component | Tech | Role |
 |---|---|---|
-| `web` | nginx + built React SPA | Serves the frontend; proxies `/api` (including websockets and SSE) to the API |
+| `web` | Caddy + built React SPA | Serves the frontend; proxies `/api` (including websockets and SSE) to the API |
 | `api` | Django + DRF + Channels (uvicorn) | Stateless REST API and the real-time collaboration websocket (`/api/collab`) |
 | `worker-tex` | Celery (queues `compile`, `transfer`) | LaTeX compilation (TeX Live; Tectonic with an offline TeX Live 2022 bundle, so the image is about 3 GB larger and the first build downloads it) and template transfer |
 | `worker-ai` | Celery (queues `ai`, `import`) | LLM calls, agent, plots, arXiv import |
@@ -75,7 +75,7 @@ npm run dev
 Then open:
 
 - **http://localhost:5173**: dev server with hot reload (proxies `/api` to the API on :8000)
-- **http://localhost:8080**: the production-style `web` image (built SPA + nginx)
+- **http://localhost:8080**: the production-style `web` image (built SPA + Caddy)
 
 There is no seeded user: click **Create account** in the UI to register. Registering creates your personal workspace.
 
@@ -92,7 +92,7 @@ given a personal workspace.
 | Port | Service |
 |---|---|
 | 5173 | Vite dev server |
-| 8080 | nginx `web` image |
+| 8080 | Caddy `web` image |
 | 8000 | Django API |
 | 5432 / 6379 / 3900 | Postgres / Redis / Garage S3 |
 | 8025 | Mailpit: every mail the app sends in development (password reset, verification, invitations) |
@@ -138,7 +138,7 @@ docker compose run --rm worker-ai python manage.py test ai --noinput            
 Browser tests (Playwright), with the stack and `npm run dev` running. The devcontainer ships Playwright's Chromium and Google Chrome, so nothing needs installing there (outside the devcontainer: `npx playwright install --with-deps chromium`):
 
 ```bash
-npm run e2e                                  # E2E_BASE_URL=http://localhost:8080 to test the nginx image
+npm run e2e                                  # E2E_BASE_URL=http://localhost:8080 to test the web image
 E2E_BROWSER=chrome npm run e2e               # run in Google Chrome instead of Chromium
 E2E_HEADED=1 xvfb-run -a npm run e2e         # headed run (the devcontainer has no display, hence xvfb)
 ```

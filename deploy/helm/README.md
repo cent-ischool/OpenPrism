@@ -183,9 +183,9 @@ helm upgrade --install openprism deploy/helm/openprism -n openprism \
 ## Design notes
 
 - **One entry point.** The `web` Service is a `NodePort` (`nodePort`, default 31081; 31080 is iot-portal). The `api` Service
-  keeps the name `api` because `apps/frontend/nginx.conf` proxies to `http://api:8000`.
-- **Proxy depth.** `trustedProxyCount: 2` (Caddy, then the web nginx) so rate limits key on the real client.
-  `DJANGO_BEHIND_TLS_PROXY=1` relies on `X-Forwarded-Proto`, which Caddy sets and nginx forwards.
+  keeps the name `api` because `apps/frontend/Caddyfile` proxies to `http://api:8000`.
+- **Proxy depth.** `trustedProxyCount: 2` (the edge Caddy, then the web image's Caddy) so rate limits key on the real client.
+  `DJANGO_BEHIND_TLS_PROXY=1` relies on `X-Forwarded-Proto`, which the edge Caddy sets and the web Caddy forwards.
 - **Uploads go through the API** (`S3_DIRECT_UPLOADS=0`): MinIO is not reachable from browsers.
 - **Migrations.** The Job is named `migrate-<tag>-r<revision>` (a Job's pod template is immutable, so every revision gets
   a new one and Helm removes the old). It is not a hook, so the ConfigMap and Secrets exist on first install; the other
@@ -362,7 +362,7 @@ recovery above applies to each person).
 ## Django admin (v0.1.1, #79)
 
 `https://<host>/admin/` is the Django admin for superadmins. It needs no chart change: Caddy sends everything to the `web`
-Service, whose nginx proxies `/admin/` and `/static/` (the admin's CSS and JS, served by WhiteNoise from files collected
+Service, whose Caddy proxies `/admin/` and `/static/` (the admin's CSS and JS, served by WhiteNoise from files collected
 into the `api` image at build time) to the `api`. **It is public like the rest of the site**, protected by its own
 login (superusers only, rate limited, and a second factor when `auth.superadminRequireMfa` is on, see *Two-factor*); to hide it from the internet restrict `/admin/` by
 address in Caddy (see the Caddyfile). The first superadmin is made with `manage.py make_superadmin` inside an `api` pod (needs a terminal, `-it`, for the

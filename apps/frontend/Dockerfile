@@ -1,4 +1,4 @@
-# Production web image: builds the SPA, serves it with nginx and proxies /api (incl. websockets) to the Django api.
+# Production web image: builds the SPA, serves it with Caddy and proxies /api (incl. websockets) to the Django api.
 # Build from the repo root (the frontend imports the shared /design package):
 #   docker build -f apps/frontend/Dockerfile -t openprism-web .
 FROM node:20-bookworm-slim AS build
@@ -11,7 +11,18 @@ COPY apps/frontend apps/frontend
 COPY apps/api/VERSION apps/api/VERSION
 RUN npm --workspace apps/frontend run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
-COPY apps/frontend/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /repo/apps/frontend/dist /usr/share/nginx/html
+# Caddy, not nginx: nginx before 1.30.7 / 1.31.9 has the nginx2root memory-safety flaws (CVE-2026-123007 and four
+# others); Caddy is Go. Pinned to a release; bump it like any dependency.
+FROM caddy:2.11.9-alpine
+# The image grants the binary cap_net_bind_service as a file capability. With every capability dropped and
+# no_new_privs (the chart's securityContext) the kernel refuses to exec such a binary, and :8080 needs none.
+RUN apk add --no-cache --virtual .setcap libcap \
+ && setcap -r /usr/bin/caddy \
+ && apk del .setcap
+# The root filesystem is read-only in Kubernetes: Caddy may only write under /tmp (an emptyDir there).
+ENV XDG_CONFIG_HOME=/tmp/caddy/config XDG_DATA_HOME=/tmp/caddy/data
+COPY apps/frontend/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /repo/apps/frontend/dist /srv
+# The uid nginx-unprivileged used, which the chart's runAsUser/runAsGroup name.
+USER 101:101
 EXPOSE 8080

@@ -336,7 +336,7 @@ jobs:
             kubectl --kubeconfig=./"$KUBE_CONFIG" -n "$K8S_NAMESPACE" rollout status "deploy/$d" --timeout=5m
           done
 
-      # Probe the PUBLIC URL from the runner (Caddy -> NodePort -> nginx -> API), and require the version just tagged,
+      # Probe the PUBLIC URL from the runner (Caddy -> NodePort -> web -> API), and require the version just tagged,
       # so a healthy old pod cannot pass for a rollout that did not happen. Needs the Caddy config (deploy/caddy).
       - name: Smoke-test the public URL serves this version
         run: bash deploy/smoke-release.sh "$PUBLIC_URL" "$VERSION"

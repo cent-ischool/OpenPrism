@@ -4,7 +4,7 @@
 it, so whoever runs Caddy adds it (paste the block into the main Caddyfile, or `import` this file) and reloads.
 
 ```
-browser --TLS--> Caddy --> any node :31081 (NodePort) --> Service web (nginx) --/api--> Service api (uvicorn)
+browser --TLS--> Caddy --> any node :31081 (NodePort) --> Service web (Caddy) --/api--> Service api (uvicorn)
 ```
 
 ## Before you use it
@@ -24,14 +24,14 @@ browser --TLS--> Caddy --> any node :31081 (NodePort) --> Service web (nginx) --
 |---|---|
 | `request_body { max_size 200MB }` | the app accepts 200 MB uploads (`MAX_UPLOAD_BYTES`); bigger bodies get 413 at the proxy |
 | `flush_interval -1` | arXiv import streams progress as server-sent events and live editing uses websockets (`/api/collab`); neither may be buffered |
-| `read_timeout` / `write_timeout` 1h | long jobs hold a connection with few bytes in flight; the web nginx allows an hour as well |
-| `health_uri /healthz` | nginx's own health endpoint; a node that stops answering leaves rotation |
+| `read_timeout` / `write_timeout` 1h | long jobs hold a connection with few bytes in flight; the web image sets no read timeout of its own |
+| `health_uri /healthz` | the web image's own health endpoint; a node that stops answering leaves rotation |
 | `stream_close_delay 5m` | a Caddy config reload does not drop every live-editing websocket at once |
 | `log { ... delete token }` | short-lived URL tokens travel in `?token=` (images, PDFs, event streams, websockets); they must not reach the access log |
-| `Strict-Transport-Security` | transport security; nginx already sets `Referrer-Policy` and `X-Content-Type-Options` |
+| `Strict-Transport-Security` | transport security; the web image already sets `Referrer-Policy` and `X-Content-Type-Options` |
 
 **Forwarded headers.** Caddy sets `X-Forwarded-For`, `-Proto` and `-Host` itself and *replaces* any the client sent (a
-spoofed `X-Forwarded-For` does not survive). The app counts two proxies in front of it, this one and the web nginx
+spoofed `X-Forwarded-For` does not survive). The app counts two proxies in front of it, this one and the web image's Caddy
 (`trustedProxyCount: 2`), and `DJANGO_BEHIND_TLS_PROXY=1` trusts `X-Forwarded-Proto` for HTTPS. If another proxy is ever
 put in front of Caddy, raise `trustedProxyCount` by one.
 

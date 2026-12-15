@@ -21,7 +21,7 @@ class AdminReachabilityTests(TestCase):
 
     @override_settings(CSRF_TRUSTED_ORIGINS=['https://openprism.example'], ALLOWED_HOSTS=['openprism.example'])
     def test_login_post_from_the_public_origin_passes_csrf_behind_a_tls_proxy(self):
-        """nginx/Caddy terminate TLS, so the api sees http but the browser's Origin is https."""
+        """The edge proxy terminates TLS, so the api sees http but the browser's Origin is https."""
         get_user_model().objects.create_superuser('root@example.com', PASSWORD)
         client = Client(enforce_csrf_checks=True)
         page = client.get('/admin/login/', HTTP_HOST='openprism.example', HTTP_X_FORWARDED_PROTO='https')
