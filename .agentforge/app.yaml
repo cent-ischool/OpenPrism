@@ -86,6 +86,59 @@ migrations:
 tests:
   django:
     image: python:3.12-slim
+    # Test selection (CF-287): one module per Django app under apps/api. A change to an app runs that app's tests and
+    # those of any app or test file that imports it. Shared code (common, config, settings, migrations, the Dockerfile
+    # and requirements) runs the whole suite, as does any file no module claims (templates_app, builtin_templates,
+    # manage.py).
+    select:
+      modules:
+        accounts:
+          paths: [apps/api/accounts/**]
+          tests: [apps/api/accounts/test_*.py, apps/api/accounts/tests.py]
+        ai:
+          paths: [apps/api/ai/**]
+          tests: [apps/api/ai/test_*.py, apps/api/ai/tests.py]
+        collab:
+          paths: [apps/api/collab/**]
+          tests: [apps/api/collab/test_*.py, apps/api/collab/tests.py]
+        comments:
+          paths: [apps/api/comments/**]
+          tests: [apps/api/comments/test_*.py, apps/api/comments/tests.py]
+        integrations:
+          paths: [apps/api/integrations/**]
+          tests: [apps/api/integrations/test_*.py, apps/api/integrations/tests.py]
+        jobs:
+          paths: [apps/api/jobs/**]
+          tests: [apps/api/jobs/test_*.py, apps/api/jobs/tests.py]
+        projects:
+          paths: [apps/api/projects/**]
+          tests: [apps/api/projects/test_*.py, apps/api/projects/tests.py]
+        transfer:
+          paths: [apps/api/transfer/**]
+          tests: [apps/api/transfer/test_*.py, apps/api/transfer/tests.py]
+        versions:
+          paths: [apps/api/versions/**]
+          tests: [apps/api/versions/test_*.py, apps/api/versions/tests.py]
+      always_full:
+        - apps/api/common/**
+        - apps/api/config/**
+        - apps/api/manage.py
+        - apps/api/Dockerfile
+        - apps/api/forge-entrypoint.sh
+        - apps/api/requirements*.txt
+        - apps/api/VERSION
+      tests: [apps/api/*/test_*.py, apps/api/*/tests.py]
+      # Nothing under these is read by the Django suite (it only reads files under apps/api): the browser app, the shared
+      # design package, deploy config, docs and editor config. The browser suite (apps/frontend/e2e) is not in `tests:`.
+      ignore:
+        - apps/frontend/**
+        - design/**
+        - deploy/**
+        - docs/**
+        - static/**
+        - packages/**
+        - .devcontainer/**
+        - .vscode/**
     setup:
       - pip install --no-cache-dir -r apps/api/requirements.txt "moto[server]"
     # Garage needs a layout step that a suite service cannot do, so the suite uses a moto S3 server on :3900
@@ -125,7 +178,15 @@ tests:
             raise SystemExit(f'moto S3 server did not start: {last!r}')
         PY
         cd apps/api
-        python manage.py test --noinput
+        # FORGE_SELECTED_TESTS (test files, relative to the repo root or apps/api) becomes Django test labels; a path
+        # that is not a file fails the run instead of being skipped. Unset: the whole suite.
+        labels=""
+        for p in ${FORGE_SELECTED_TESTS:-}; do
+          p=${p#apps/api/}
+          [ -f "$p" ] || { echo "selected test not found: $p" >&2; exit 1; }
+          labels="$labels $(echo "${p%.py}" | tr / .)"
+        done
+        python manage.py test --noinput $labels
     services:
       database:
         image: postgres:16-alpine
