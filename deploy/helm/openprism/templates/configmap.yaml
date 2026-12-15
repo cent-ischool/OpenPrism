@@ -8,7 +8,7 @@ data:
   DJANGO_DEBUG: "0"
   DJANGO_ALLOWED_HOSTS: {{ printf "%s,api" (required "host is required" .Values.host) | quote }}
   APP_BASE_URL: {{ printf "https://%s" .Values.host | quote }}
-  DJANGO_BEHIND_TLS_PROXY: "1"                 # Caddy terminates TLS and sets X-Forwarded-Proto; the web nginx forwards it
+  DJANGO_BEHIND_TLS_PROXY: "1"                 # Caddy terminates TLS and sets X-Forwarded-Proto; the web Caddy forwards it
   TRUSTED_PROXY_COUNT: {{ .Values.trustedProxyCount | quote }}
   S3_ENDPOINT_URL: {{ printf "%s://%s:%v" .Values.s3.scheme (required "s3.host is required" .Values.s3.host) .Values.s3.port | quote }}
   S3_PUBLIC_ENDPOINT_URL: {{ printf "%s://%s:%v" .Values.s3.scheme .Values.s3.host .Values.s3.port | quote }}

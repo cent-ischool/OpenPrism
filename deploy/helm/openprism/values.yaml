@@ -18,7 +18,7 @@ host: openprism.cent-su.org   # placeholder: confirm the hostname Caddy will ser
 # 31080 belongs to iot-portal).
 nodePort: 31081
 
-# Caddy plus the web nginx sit in front of the API: rate limits key on the real client through both.
+# The edge Caddy plus the web image's Caddy sit in front of the API: rate limits key on the real client through both.
 trustedProxyCount: 2
 
 # Hosted data services (the workflow fills host and port from the POSTGRES_*, REDIS_* and MINIO_* secrets).

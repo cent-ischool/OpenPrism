@@ -258,7 +258,7 @@ CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = 'Strict'
 REFRESH_COOKIE_SECURE = env_bool('REFRESH_COOKIE_SECURE', not DEBUG)  # browsers accept Secure cookies on http://localhost too
 # Origins whose pages may use the refresh cookie (an Origin header must be one of these): APP_BASE_URL and any extra
-# origins people open the app at (comma-separated), e.g. the nginx image on :8080 next to Vite on :5173 in dev.
+# origins people open the app at (comma-separated), e.g. the web image on :8080 next to Vite on :5173 in dev.
 TRUSTED_ORIGINS = sorted({APP_BASE_URL, *(o.strip().rstrip('/') for o in env('TRUSTED_ORIGINS', '').split(',') if o.strip())})
 # The admin's login form is the one place Django checks CSRF; behind the proxies it must accept the app's origins.
 CSRF_TRUSTED_ORIGINS = TRUSTED_ORIGINS

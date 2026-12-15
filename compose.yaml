@@ -77,7 +77,7 @@ services:
       LLM_ALLOW_PRIVATE_ENDPOINTS: ${LLM_ALLOW_PRIVATE_ENDPOINTS:-0} # 1 lets workspace admins point at a local model (Ollama, vLLM)
       AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-20/min} # sign-in, registration, email confirmation, per address
       JWT_LEEWAY_SECONDS: ${JWT_LEEWAY_SECONDS:-5} # the devcontainer clock steps back ~1 s; 0 (the default) in production
-      TRUSTED_PROXY_COUNT: "1" # the nginx web container: rate limits must key on the real client, not on it
+      TRUSTED_PROXY_COUNT: "1" # the web container (Caddy): rate limits must key on the real client, not on it
       AI_RATE_PER_MINUTE: ${AI_RATE_PER_MINUTE:-30} # per user: llm, agent, vision, plot, transfer, arXiv import
       COMPILE_RATE_PER_MINUTE: ${COMPILE_RATE_PER_MINUTE:-30}
       SOCIAL_GOOGLE_CLIENT_ID: ${SOCIAL_GOOGLE_CLIENT_ID:-} # Google / ORCID sign-in is on when the id and secret are set (README, "Social sign-in"); the *_URL overrides point the browser suite at accounts/fake_oidc.py
