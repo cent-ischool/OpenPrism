@@ -3,7 +3,7 @@
 #
 #   deploy/smoke-release.sh https://openprism.cent-su.org 0.1.0
 #
-# Probes the PUBLIC URL from wherever it runs, i.e. the path a user takes through Caddy, the NodePort, nginx and the API
+# Probes the PUBLIC URL from wherever it runs, i.e. the path a user takes through Caddy, the NodePort, the web image and the API
 # (same approach as graderthan's smoke test). /api/health answers {"ok": true, "version": "<apps/api/VERSION>"}, so a
 # healthy OLD pod cannot pass for a rollout that did not happen. Retries with a growing delay.
 #

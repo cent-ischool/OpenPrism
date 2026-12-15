@@ -1,0 +1,105 @@
+# The web image's server: serves the built SPA and proxies /api (incl. websockets and SSE), /admin/ and /static/ to
+# the Django api. Caddy replaced nginx here because every nginx release before 1.30.7 / 1.31.9 carries the
+# nginx2root memory-safety flaws (CVE-2026-123007 and four others); Caddy is written in Go.
+#
+# Plain HTTP/1.1 on :8080 only: TLS, HTTP/2 and HTTP/3 belong to the edge proxy in front (deploy/caddy), so this hop
+# offers none of them. It runs as an unprivileged user on a read-only root filesystem: the only writable path is /tmp.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers :8080 {
+		protocols h1
+		# Like nginx's $proxy_add_x_forwarded_for, append the peer to X-Forwarded-For (and keep X-Forwarded-Proto)
+		# instead of replacing them: the api counts TRUSTED_PROXY_COUNT hops from the right, so a value a client
+		# prepends is never trusted. Only TLS-terminating edges sit in front of this port.
+		trusted_proxies static 0.0.0.0/0 ::/0
+	}
+}
+
+:8080 {
+	root * /srv
+
+	# Access log without the query string: images, PDFs, event streams and websockets carry a credential in ?token=
+	# (a short-lived URL token scoped to one project, never the account's own token), which must not end up in logs.
+	# Headers are dropped as well, as nginx's log format had none.
+	log {
+		output stdout
+		format filter {
+			request>uri regexp \?.*$ ""
+			request>headers delete
+			resp_headers delete
+		}
+	}
+	log_skip /healthz
+
+	request_body {
+		max_size 200MB # project uploads and PDFs, as the API allows
+	}
+
+	header -Server
+
+	handle /healthz {
+		header Content-Type text/plain
+		respond "ok" 200
+	}
+
+	# Tokens appear in some URLs, so never send them on as a Referer. `+` adds a header after the api's own, as
+	# nginx's add_header did; a plain name replaces the api's value.
+	handle /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1 # server-sent events (arXiv import) must stream; websockets (collaboration) pass through
+			header_down +Referrer-Policy "no-referrer"
+			header_down +X-Content-Type-Options "nosniff"
+		}
+	}
+
+	# Django admin (#79): superusers only, enforced by the api. Its pages must never be cached or framed.
+	redir /admin /admin/ 301
+	handle /admin/* {
+		reverse_proxy api:8000 {
+			header_down Cache-Control "no-store"
+			# Not "no-referrer" like the app: with it browsers send `Origin: null` on the login form's POST and
+			# Django's CSRF check refuses it. `same-origin` still sends nothing to other sites, and admin URLs carry
+			# no tokens.
+			header_down Referrer-Policy "same-origin"
+			header_down +X-Frame-Options "DENY"
+			header_down +Content-Security-Policy "frame-ancestors 'none'"
+			header_down +X-Content-Type-Options "nosniff"
+		}
+	}
+
+	# The admin's CSS and JS, served by WhiteNoise in the api.
+	handle /static/* {
+		reverse_proxy api:8000 {
+			header_down +Referrer-Policy "no-referrer"
+			header_down +X-Content-Type-Options "nosniff"
+		}
+	}
+
+	# Built assets are content-hashed: cache them for good. A missing one is a plain 404 (see handle_errors), never a
+	# cached one: during a rolling update a browser can ask an old pod for a new build's asset.
+	handle /assets/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		header Referrer-Policy "no-referrer"
+		header X-Content-Type-Options "nosniff"
+		file_server
+	}
+
+	# index.html must always be revalidated; unknown paths get it too (client-side routing).
+	handle {
+		header Cache-Control "no-cache"
+		header Referrer-Policy "no-referrer"
+		header X-Content-Type-Options "nosniff"
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle_errors {
+		header -Cache-Control
+		header -Server
+		header Referrer-Policy "no-referrer"
+		header X-Content-Type-Options "nosniff"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+}

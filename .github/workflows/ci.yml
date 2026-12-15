@@ -38,7 +38,7 @@ jobs:
       - run: npm run typecheck
 
   deploy-checks:
-    # The Helm chart, the Caddy reference config and the deploy scripts: all static, none of it touches a cluster.
+    # The Helm chart, the Caddy configs (edge reference and web image) and the deploy scripts: all static, none of it touches a cluster.
     runs-on: ${{ github.repository_owner == 'cent-ischool' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-cent' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
           helm lint "$chart" -f "$chart/ci/test-values.yaml"
           helm template openprism "$chart" -f "$chart/ci/test-values.yaml" -n openprism > /tmp/render.yaml
           echo "rendered $(grep -c '^kind:' /tmp/render.yaml) objects"
-          # What the deployment relies on: the one NodePort, the fixed `api` Service name nginx proxies to, no data
+          # What the deployment relies on: the one NodePort, the fixed `api` Service name the web image proxies to, no data
           # services or Ingress, and no root credentials in the app.
           grep -q 'type: NodePort' /tmp/render.yaml
           grep -qE '^  name: api$' /tmp/render.yaml
@@ -105,10 +105,16 @@ jobs:
                           assert 'ref' not in s, f'{f}: no $ref sources, put values in valuesObject'
               print('ok', f)
           PY
-      - name: Validate the Caddy config
+      - name: Validate the Caddy configs
         run: |
+          set -euo pipefail
           docker run --rm -v "$PWD/deploy/caddy:/c:ro" caddy:2-alpine \
             caddy validate --config /c/openprism.Caddyfile --adapter caddyfile
+          # The web image's own server, with the Caddy release its Dockerfile pins: a broken config otherwise shows
+          # only when the pods fail to start.
+          image=$(sed -n 's/^FROM \(caddy:[^ ]*\).*/\1/p' apps/frontend/Dockerfile)
+          docker run --rm -v "$PWD/apps/frontend/Caddyfile:/c/Caddyfile:ro" "$image" \
+            caddy validate --config /c/Caddyfile --adapter caddyfile
       - name: Check the deploy scripts
         run: |
           set -euo pipefail
@@ -173,7 +179,7 @@ jobs:
         with: {node-version: 20, cache: npm}
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      # The production web image (nginx) on :8080 rather than the Vite dev server: what users get, and no file polling.
+      # The production web image (Caddy) on :8080 rather than the Vite dev server: what users get, and no file polling.
       - run: npm run e2e -- --reporter=line,html
         env: {E2E_BASE_URL: 'http://localhost:8080', CI: '1'}
       - if: failure()

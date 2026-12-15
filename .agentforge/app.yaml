@@ -4,7 +4,7 @@ apiVersion: forge/v1
 # own `database`, `cache` and `objectStorage` below; the devcontainer (docker-in-docker) is the dev shell, not a
 # service.
 #
-# Four images, as compose builds them: three stages of apps/api/Dockerfile and the nginx frontend, which builds
+# Four images, as compose builds them: three stages of apps/api/Dockerfile and the Caddy frontend, which builds
 # from the repo root because it imports the shared /design package.
 build:                      # api and beat: the `api` stage
   context: apps/api
@@ -19,11 +19,11 @@ builds:
     context: apps/api
     dockerfile: Dockerfile
     target: ai
-  web:                      # the built SPA behind nginx, proxying /api to `api`
+  web:                      # the built SPA behind Caddy, proxying /api to `api`
     dockerfile: apps/frontend/Dockerfile
 
 services:
-  # The URL. nginx serves the SPA and proxies /api (and the collaboration websocket) to http://api:8000, which is
+  # The URL. Caddy serves the SPA and proxies /api (and the collaboration websocket) to http://api:8000, which is
   # this contract's `api` service by name.
   web:
     build: web
@@ -41,7 +41,7 @@ services:
     env: &api-env
       DJANGO_ALLOWED_HOSTS: "*"
       DJANGO_BEHIND_TLS_PROXY: "1"
-      TRUSTED_PROXY_COUNT: "3"   # the two ingress hops (as when api was exposed directly), then nginx
+      TRUSTED_PROXY_COUNT: "3"   # the two ingress hops (as when api was exposed directly), then the web image
 
   # The workers have no port and no probe (the contract's health checks are HTTP); a crash restarts the pod.
   # OPENPRISM_LLM_* and OPENPRISM_MINERU_TOKEN are not set here: the AI and import features need them added as
@@ -80,7 +80,7 @@ objectStorage:
     openprism: {}
 
 migrations:
-  build: default            # the api image; the exposed service is nginx
+  build: default            # the api image; the exposed service is web
   command: ["sh", "forge-entrypoint.sh", "python", "manage.py", "migrate", "--noinput"]
 
 tests:
