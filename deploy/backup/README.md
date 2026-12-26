@@ -23,6 +23,9 @@ Make it private, encrypted at rest and, if the provider offers it, versioned: it
 1. Create the bucket and a key pair that can list, read, write and delete in that bucket only.
 2. Add the repository secrets `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY`, run the **Seal secrets** workflow
    and merge its pull request (Secret `openprism-backup`; only the backup job reads it).
+   **Without these two secrets** the workflow uses the hosted MinIO's login (`MINIO_ROOT_*`) and creates the bucket
+   `openprism-backup` there. That is a proof of concept: the backup is then on the same server as the data, with a login that
+   can delete both. Setting both secrets and `backup.s3` moves it.
 3. In `deploy/argocd/apps/openprism.yaml`, under `valuesObject`, and merge:
 
    ```yaml
