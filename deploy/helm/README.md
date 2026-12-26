@@ -394,6 +394,13 @@ superadmin, so a locked-out installation is recoverable only by running `make_su
 - User-supplied API keys live in Redis only for the length of a job, never in Secrets.
 - Migrations must stay backward compatible with the previous release for the duration of a rolling update.
 
+## Metrics, logs and alerts (v0.2.1, #126)
+
+The api pods serve Prometheus metrics on `:8000/metrics` (inside the cluster only) and every pod logs JSON with request ids and
+without credentials. `monitoring.serviceMonitor`, `.rules` and `.dashboard` add the objects for a Prometheus Operator; they are off
+because the cluster is not known to have one, and a sync fails without its CRDs. Alerts, dashboard and what to do when one
+fires: `deploy/monitoring/README.md`.
+
 ## Backups (v0.2.1, #127)
 
 `backup.enabled` adds a nightly CronJob that writes the database and every stored file to an S3 bucket on another host
@@ -433,6 +440,7 @@ checked on the cluster, in rough order of risk:
   tries `\write18`, absolute-path reads and reading the worker's `/proc/*/environ` has not been run against the live pod.
   The same cases run in `jobs/tests.py` (`HostileDocumentTests`, `ScrubbedEnvironmentTests`) under `worker-tex`; run them
   with `docker compose run --rm worker-tex python manage.py test jobs --noinput`.
+- **Nothing scrapes the metrics yet** (#126), so no alert reaches anyone: find out what the cluster runs, then `deploy/monitoring/README.md`.
 - **Backups** (#127) are off, and a restore has been rehearsed only in the devcontainer: both need a bucket on another host.
 - **No NetworkPolicies** are installed: `worker-compile` has no network isolation (see the security model above).
 - **The app uses the object store's root S3 key** unless `OPENPRISM_S3_ACCESS_KEY` / `_SECRET_KEY` exist (see the

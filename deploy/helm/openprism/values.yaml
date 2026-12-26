@@ -146,6 +146,17 @@ workers:
     smtp: true          # the queue that sends account mail (accounts.tasks.send_email)
     resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: "1", memory: 2Gi, ephemeral-storage: 1Gi}}
 
+# Metrics, logs, alerts (#126). Runbook and the decision behind it: deploy/monitoring/README.md. The api pods serve
+# Prometheus metrics at :8000/metrics, inside the cluster only. serviceMonitor, rules and dashboard need the Prometheus
+# Operator (kube-prometheus-stack) in the cluster: with its CRDs missing the sync fails, so they are off by default.
+monitoring:
+  scrapeAnnotations: true       # prometheus.io/* on the api pods, for a Prometheus without the operator
+  serviceMonitor: false
+  rules: false                  # the alerts in files/alerts.yaml as a PrometheusRule
+  dashboard: false              # files/dashboard.json as a ConfigMap Grafana's sidecar picks up
+  labels: {}                    # extra labels the operator selects by, e.g. {release: kube-prometheus-stack}
+  namespace: ""                 # with networkPolicy.enabled: the namespace Prometheus runs in, allowed to reach the api
+
 # Scheduled backups of the database and the object store (#127). Runbook: deploy/backup/README.md. Off until there is an
 # S3-compatible bucket on ANOTHER host than Postgres and MinIO; its key pair is Secret openprism-backup.
 backup:

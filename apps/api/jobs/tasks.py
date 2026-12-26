@@ -6,7 +6,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils import timezone
 
-from common import secrets as job_secrets
+from common import metrics, secrets as job_secrets
 from projects import storage
 
 from versions import snapshot
@@ -48,9 +48,10 @@ def compile_project(job_id):
     except tex.CompileError as exc:
         return finish(job, Job.FAILED, str(exc))
     except SoftTimeLimitExceeded:
-        return finish(job, Job.FAILED, 'Compilation timed out.')
+        return finish(job, Job.FAILED, 'Compilation timed out.')  # usually the document: not a crash of ours
     except Exception as exc:
         log.exception('compile job %s crashed', job_id)
+        metrics.job_crashed(job.type)
         return finish(job, Job.FAILED, f'Compilation failed: {exc}')
 
     result = {'log': out['log'], 'exitStatus': out['status'], 'engine': params['engine'], 'mainFile': params['mainFile'],
@@ -94,6 +95,9 @@ def reap_stale_jobs():
     for queryset, message in stale:
         ids = list(queryset.values_list('pk', flat=True))
         count += queryset.filter(pk__in=ids).update(status=Job.FAILED, error=message, updated_at=now)
+        if message.startswith('Job '):      # a dead worker or a lost message, not a page someone closed
+            for kind in Job.objects.filter(pk__in=ids).values_list('type', flat=True):
+                metrics.job_crashed(kind)
         for job_id in ids:
             job_secrets.delete(str(job_id))
         from transfer.cleanup import discard_failed_targets  # imported lazily: transfer depends on jobs

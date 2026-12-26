@@ -6,6 +6,7 @@ metadata:
   {{- with (include "openprism.wave" (dict "root" . "wave" "-1")) }}{{ . | nindent 2 }}{{ end }}
 data:
   DJANGO_DEBUG: "0"
+  LOG_FORMAT: json
   DJANGO_ALLOWED_HOSTS: {{ printf "%s,api" (required "host is required" .Values.host) | quote }}
   APP_BASE_URL: {{ printf "https://%s" .Values.host | quote }}
   DJANGO_BEHIND_TLS_PROXY: "1"                 # Caddy terminates TLS and sets X-Forwarded-Proto; the web Caddy forwards it

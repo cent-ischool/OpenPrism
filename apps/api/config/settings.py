@@ -376,6 +376,17 @@ BACKUP_MAX_AGE_HOURS = int(env('BACKUP_MAX_AGE_HOURS', '0'))
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
-    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'formatters': {'json': {'()': 'common.logs.JsonFormatter'}, 'text': {'()': 'common.logs.TextFormatter'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'json' if env('LOG_FORMAT', 'text') == 'json' else 'text'}},
     'root': {'handlers': ['console'], 'level': env('LOG_LEVEL', 'INFO')},
+    'loggers': {
+        # Uvicorn's own handlers write lines that are not redacted, and its access log prints whole URLs with ?token=
+        # (#126). Its messages go through ours, and common/observability.py writes the access log.
+        'uvicorn': {'handlers': [], 'propagate': True},
+        'uvicorn.error': {'handlers': [], 'propagate': True},
+        'uvicorn.access': {'handlers': [], 'propagate': False},
+        # Django's own console handler (DEBUG only) and mail_admins would bypass the formatter too.
+        'django': {'handlers': [], 'level': 'INFO', 'propagate': True},
+        'django.server': {'handlers': [], 'propagate': True},
+    },
 }

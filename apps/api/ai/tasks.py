@@ -3,6 +3,7 @@ import logging
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 
+from common import metrics
 from jobs.models import Job
 from jobs.tasks import ACTIVE, finish
 from projects import storage
@@ -33,6 +34,7 @@ def run_ai_job(job_id, secrets=None):
         return finish(job, Job.FAILED, 'The AI request timed out.', {'body': {'ok': False, 'error': 'The AI request timed out.'}})
     except Exception as exc:
         log.exception('ai job %s crashed', job_id)
+        metrics.job_crashed(job.type)
         return finish(job, Job.FAILED, f'AI job failed: {exc}', {'body': {'ok': False, 'error': f'AI job failed: {exc}'}})
     finally:
         if job.params.get('imageKey'):

@@ -74,6 +74,11 @@ jobs:
           if helm template openprism "$chart" -f "$chart/ci/test-values.yaml" --set backup.s3.endpoint= >/dev/null 2>&1; then
             echo "::error::The chart renders backups without a destination"; exit 1
           fi
+          # Metrics (#126): the operator's objects render when asked for (off by default: their CRDs may be missing).
+          [ "$(grep -cE '^kind: (ServiceMonitor|PrometheusRule)$' /tmp/render.yaml)" -eq 2 ]
+          python3 -c "import json, yaml; d = [x for x in yaml.safe_load_all(open('/tmp/render.yaml')) if x]; \
+            r = next(x for x in d if x['kind'] == 'PrometheusRule'); assert len(r['spec']['groups'][0]['rules']) >= 9; \
+            json.loads(next(x for x in d if x['metadata']['name'] == 'openprism-dashboard')['data']['openprism.json'])"
           # The API's probes reach the pod by IP: they must send a Host that DJANGO_ALLOWED_HOSTS accepts (#74).
           [ "$(grep -c 'name: Host, value: api' /tmp/render.yaml)" -eq 3 ]
           grep -qE 'DJANGO_ALLOWED_HOSTS: "[^"]*,api"' /tmp/render.yaml
@@ -117,6 +122,10 @@ jobs:
                           assert 'ref' not in s, f'{f}: no $ref sources, put values in valuesObject'
               print('ok', f)
           PY
+      - name: Test the alert rules
+        run: |
+          docker run --rm -v "$PWD/deploy:/d:ro" --entrypoint promtool prom/prometheus:v3.1.0 \
+            test rules /d/monitoring/alerts.test.yaml
       - name: Validate the Caddy configs
         run: |
           set -euo pipefail
