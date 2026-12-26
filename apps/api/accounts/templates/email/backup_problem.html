@@ -1,0 +1,4 @@
+{% extends "email/base.html" %}
+{% block body %}<p>Hello {{ name }},</p>
+<p>{{ problem }}</p>
+<p>What to do: <code>deploy/backup/README.md</code> in the OpenPrism repository. The runs are listed in the admin under <em>Backup runs</em>. You get this mail at most once a day until a backup succeeds.</p>{% endblock %}

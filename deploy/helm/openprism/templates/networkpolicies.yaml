@@ -59,6 +59,10 @@ spec:
   ingress:
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: web}}}]
       ports: [{protocol: TCP, port: 8000}]
+    {{- with .Values.monitoring.namespace }}
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ . }}}}}]     # Prometheus scraping /metrics
+      ports: [{protocol: TCP, port: 8000}]
+    {{- end }}
 ---
 # The data services live outside the cluster, so the rule is by address and port.
 apiVersion: networking.k8s.io/v1

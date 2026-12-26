@@ -10,6 +10,17 @@ secrets:
   CREDENTIAL_ENCRYPTION_KEY: not-a-real-key
   REDIS_PASSWORD: "p@ss:w/rd"
   OPENPRISM_LLM_API_KEY: not-a-real-key
+  BACKUP_S3_ACCESS_KEY_ID: not-a-real-key
+  BACKUP_S3_SECRET_ACCESS_KEY: not-a-real-key
+monitoring:          # the chart default is off (needs the operator's CRDs); this file proves they render
+  serviceMonitor: true
+  rules: true
+  dashboard: true
+  labels: {release: prom}
+  namespace: monitoring
+backup:              # the chart default is off; this file proves the CronJob renders
+  enabled: true
+  s3: {endpoint: "https://backup.test", bucket: openprism-backup}
 social:
   orcidSandbox: true     # the default is false; proves a non-default renders
 auth:

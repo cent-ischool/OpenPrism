@@ -1,0 +1,58 @@
+# Alerts for OpenPrism (#126). One file for both uses: as is, a Prometheus `rule_files` entry; through the chart
+# (monitoring.rules), a PrometheusRule. Tests: deploy/monitoring/alerts.test.yaml. What to do about each alert:
+# deploy/monitoring/README.md. max(), not sum(): every api pod reports the same queues, jobs and services.
+groups:
+  - name: openprism
+    rules:
+      - alert: OpenPrismDown
+        expr: absent(openprism_build_info)
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "No OpenPrism api pod answers a scrape"}
+      # The three checks of /readyz (postgres, redis, s3) and one live worker per queue.
+      - alert: OpenPrismServiceDown
+        expr: min by (service) (openprism_service_up) == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.service }} is down or unreachable for OpenPrism"}
+      - alert: OpenPrismJobsCrashing
+        expr: max by (type) (increase(openprism_job_crashes_total[15m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.type }} jobs ended in an exception or lost their worker"}
+      - alert: OpenPrismJobsFailing
+        expr: |
+          max by (type) (openprism_jobs_finished_last_hour{outcome="failed"})
+            / on (type) (max by (type) (openprism_jobs_finished_last_hour{outcome="failed"}) + on (type) max by (type) (openprism_jobs_finished_last_hour{outcome="success"})) > 0.5
+          and on (type) max by (type) (openprism_jobs_finished_last_hour{outcome="failed"}) >= 10
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "More than half of the {{ $labels.type }} jobs of the last hour failed"}
+      - alert: OpenPrismQueueStuck
+        expr: max by (type) (openprism_job_oldest_queued_seconds) > 300
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "A {{ $labels.type }} job has been waiting for a worker for more than 5 minutes"}
+      - alert: OpenPrismErrors
+        expr: |
+          sum(rate(openprism_http_requests_total{status=~"5.."}[10m])) / sum(rate(openprism_http_requests_total[10m])) > 0.05
+          and sum(increase(openprism_http_requests_total{status=~"5.."}[10m])) > 5
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "More than 5% of the requests fail with a server error"}
+      - alert: OpenPrismSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(openprism_http_request_duration_seconds_bucket[10m]))) > 3
+          and sum(increase(openprism_http_requests_total[10m])) > 50
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "One request in twenty takes longer than 3 seconds"}
+      - alert: OpenPrismBackupOverdue
+        expr: max(openprism_backup_max_age_seconds) > 0 and time() - max(openprism_backup_last_success_timestamp_seconds) > max(openprism_backup_max_age_seconds)
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "The last good backup is too old"}
+      - alert: OpenPrismMetricsIncomplete
+        expr: min by (part) (openprism_metrics_part_ok) == 0
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The api cannot read the {{ $labels.part }} metrics, so other alerts may be blind"}

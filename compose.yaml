@@ -108,6 +108,16 @@ services:
       S3_BUCKET: ${S3_BUCKET:-openprism}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000001}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000001}
+      LOG_FORMAT: ${LOG_FORMAT:-text} # json: one object per line, as in production
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Backups (deploy/backup/README.md): in dev a second bucket of the same Garage; a real store belongs on another host.
+      BACKUP_S3_ENDPOINT_URL: ${BACKUP_S3_ENDPOINT_URL:-http://garage:3900}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-garage}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-openprism-backup}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-${S3_ACCESS_KEY_ID:-GK000000000000000000000001}}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000001}}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-0} # superadmins are mailed when the last good backup is older; 0 = off
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173} # links in emails
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:8080} # more origins that may use the sign-in cookie (the web image)
       EMAIL_HOST: ${EMAIL_HOST:-mailpit} # dev: every mail lands in Mailpit, read it at http://localhost:8025

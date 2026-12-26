@@ -6,6 +6,7 @@ metadata:
   {{- with (include "openprism.wave" (dict "root" . "wave" "-1")) }}{{ . | nindent 2 }}{{ end }}
 data:
   DJANGO_DEBUG: "0"
+  LOG_FORMAT: json
   DJANGO_ALLOWED_HOSTS: {{ printf "%s,api" (required "host is required" .Values.host) | quote }}
   APP_BASE_URL: {{ printf "https://%s" .Values.host | quote }}
   DJANGO_BEHIND_TLS_PROXY: "1"                 # Caddy terminates TLS and sets X-Forwarded-Proto; the web Caddy forwards it
@@ -26,6 +27,7 @@ data:
   WORKSPACE_INVITES_ALLOW_SIGNUP: {{ ternary "1" "0" .Values.registration.workspaceInvitesAllowSignup | quote }}
   ACCESS_CONTACT_EMAIL: {{ .Values.registration.contactEmail | quote }}
   PLATFORM_INVITE_DAYS: {{ .Values.registration.inviteDays | quote }}
+  BACKUP_MAX_AGE_HOURS: {{ ternary .Values.backup.maxAgeHours 0 .Values.backup.enabled | quote }}
   {{- range $k, $v := .Values.config }}
   {{ $k }}: {{ $v | quote }}
   {{- end }}

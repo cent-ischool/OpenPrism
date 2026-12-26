@@ -105,6 +105,7 @@ INSTALLED_APPS = [
     'integrations',
     'versions',
     'comments',
+    'backups',
     'common',
 ]
 
@@ -291,6 +292,7 @@ CELERY_TASK_ROUTES = {
     'versions.tasks.*': {'queue': 'import'},
     'accounts.tasks.*': {'queue': 'import'},  # outgoing mail
     'integrations.tasks.*': {'queue': 'import'},
+    'backups.tasks.*': {'queue': 'import'},
 }
 CELERY_BEAT_SCHEDULE = {
     'reap-stale-jobs': {'task': 'jobs.tasks.reap_stale_jobs', 'schedule': 60.0},
@@ -301,6 +303,7 @@ CELERY_BEAT_SCHEDULE = {
     'prune-sign-ins': {'task': 'accounts.tasks.prune_sign_ins', 'schedule': 86400.0},
     'clear-expired-sessions': {'task': 'accounts.tasks.clear_expired_sessions', 'schedule': 86400.0},
     'prune-llm-usage': {'task': 'integrations.tasks.prune_llm_usage', 'schedule': 86400.0},
+    'check-backups': {'task': 'backups.tasks.check_backups', 'schedule': 3600.0},
     'cleanup-pending-uploads': {'task': 'projects.tasks.cleanup_pending_uploads', 'schedule': 900.0},
 }
 
@@ -359,9 +362,31 @@ S3_BUCKET = env('S3_BUCKET', 'openprism')
 S3_ACCESS_KEY_ID = env('S3_ACCESS_KEY_ID', env('AWS_ACCESS_KEY_ID'), required=True)
 S3_SECRET_ACCESS_KEY = env('S3_SECRET_ACCESS_KEY', env('AWS_SECRET_ACCESS_KEY'), required=True)
 
+# Backups (backups/, deploy/backup/README.md). The store must not be the app's own bucket and should not be on its host. Only
+# the backup job gets the key pair; everything else needs just BACKUP_MAX_AGE_HOURS, for the overdue check (0 = off).
+BACKUP_S3_ENDPOINT_URL = env('BACKUP_S3_ENDPOINT_URL', '')
+BACKUP_S3_BUCKET = env('BACKUP_S3_BUCKET', '')
+BACKUP_S3_REGION = env('BACKUP_S3_REGION', 'us-east-1')
+BACKUP_S3_PREFIX = env('BACKUP_S3_PREFIX', '')
+BACKUP_S3_ACCESS_KEY_ID = env('BACKUP_S3_ACCESS_KEY_ID', '')
+BACKUP_S3_SECRET_ACCESS_KEY = env('BACKUP_S3_SECRET_ACCESS_KEY', '')
+BACKUP_KEEP_DAYS = int(env('BACKUP_KEEP_DAYS', '30'))  # 0 = never delete old backups
+BACKUP_MAX_AGE_HOURS = int(env('BACKUP_MAX_AGE_HOURS', '0'))
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
-    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'formatters': {'json': {'()': 'common.logs.JsonFormatter'}, 'text': {'()': 'common.logs.TextFormatter'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'json' if env('LOG_FORMAT', 'text') == 'json' else 'text'}},
     'root': {'handlers': ['console'], 'level': env('LOG_LEVEL', 'INFO')},
+    'loggers': {
+        # Uvicorn's own handlers write lines that are not redacted, and its access log prints whole URLs with ?token=
+        # (#126). Its messages go through ours, and common/observability.py writes the access log.
+        'uvicorn': {'handlers': [], 'propagate': True},
+        'uvicorn.error': {'handlers': [], 'propagate': True},
+        'uvicorn.access': {'handlers': [], 'propagate': False},
+        # Django's own console handler (DEBUG only) and mail_admins would bypass the formatter too.
+        'django': {'handlers': [], 'level': 'INFO', 'propagate': True},
+        'django.server': {'handlers': [], 'propagate': True},
+    },
 }

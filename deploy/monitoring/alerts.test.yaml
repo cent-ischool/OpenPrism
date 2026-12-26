@@ -1,0 +1,66 @@
+# promtool test rules deploy/monitoring/alerts.test.yaml (CI runs it)
+rule_files: [../helm/openprism/files/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - name: healthy is silent
+    interval: 1m
+    input_series:
+      - {series: 'openprism_build_info{version="1",pod="a"}', values: '1x60'}
+      - {series: 'openprism_service_up{service="postgres",pod="a"}', values: '1x60'}
+      - {series: 'openprism_job_crashes_total{type="compile",pod="a"}', values: '3x60'}
+      - {series: 'openprism_jobs_finished_last_hour{type="compile",outcome="failed",pod="a"}', values: '9x60'}
+      - {series: 'openprism_jobs_finished_last_hour{type="compile",outcome="success",pod="a"}', values: '1x60'}
+      - {series: 'openprism_job_oldest_queued_seconds{type="compile",pod="a"}', values: '20x60'}
+      - {series: 'openprism_http_requests_total{method="GET",route="r",status="200",pod="a"}', values: '0+100x60'}
+      - {series: 'openprism_http_requests_total{method="GET",route="r",status="500",pod="a"}', values: '0+1x60'}
+      - {series: 'openprism_backup_max_age_seconds{pod="a"}', values: '0x60'}
+      - {series: 'openprism_backup_last_success_timestamp_seconds{pod="a"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 50m, alertname: OpenPrismDown}
+      - {eval_time: 50m, alertname: OpenPrismServiceDown}
+      - {eval_time: 50m, alertname: OpenPrismJobsCrashing}
+      - {eval_time: 50m, alertname: OpenPrismJobsFailing}
+      - {eval_time: 50m, alertname: OpenPrismQueueStuck}
+      - {eval_time: 50m, alertname: OpenPrismErrors}
+      - {eval_time: 50m, alertname: OpenPrismBackupOverdue}
+  - name: nothing answers
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenPrismDown
+        exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {summary: "No OpenPrism api pod answers a scrape"}}]
+  - name: broken in every way, seen by two pods
+    interval: 1m
+    input_series:
+      - {series: 'openprism_service_up{service="postgres",pod="a"}', values: '0x60'}
+      - {series: 'openprism_service_up{service="postgres",pod="b"}', values: '0x60'}
+      - {series: 'openprism_job_crashes_total{type="compile",pod="a"}', values: '0x20 1x40'}
+      - {series: 'openprism_job_crashes_total{type="compile",pod="b"}', values: '0x20 1x40'}
+      - {series: 'openprism_jobs_finished_last_hour{type="agent",outcome="failed",pod="a"}', values: '12x60'}
+      - {series: 'openprism_jobs_finished_last_hour{type="agent",outcome="success",pod="a"}', values: '2x60'}
+      - {series: 'openprism_job_oldest_queued_seconds{type="import",pod="a"}', values: '400x60'}
+      - {series: 'openprism_http_requests_total{method="GET",route="r",status="200",pod="a"}', values: '0+10x60'}
+      - {series: 'openprism_http_requests_total{method="GET",route="r",status="502",pod="b"}', values: '0+5x60'}
+      - {series: 'openprism_backup_max_age_seconds{pod="a"}', values: '1200x60'}
+      - {series: 'openprism_backup_last_success_timestamp_seconds{pod="a"}', values: '0x60'}
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OpenPrismServiceDown
+        exp_alerts: [{exp_labels: {severity: critical, service: postgres}, exp_annotations: {summary: "postgres is down or unreachable for OpenPrism"}}]
+      - eval_time: 25m
+        alertname: OpenPrismJobsCrashing
+        exp_alerts: [{exp_labels: {severity: warning, type: compile}, exp_annotations: {summary: "compile jobs ended in an exception or lost their worker"}}]
+      - {eval_time: 50m, alertname: OpenPrismJobsCrashing}
+      - eval_time: 30m
+        alertname: OpenPrismJobsFailing
+        exp_alerts: [{exp_labels: {severity: warning, type: agent}, exp_annotations: {summary: "More than half of the agent jobs of the last hour failed"}}]
+      - eval_time: 30m
+        alertname: OpenPrismQueueStuck
+        exp_alerts: [{exp_labels: {severity: warning, type: import}, exp_annotations: {summary: "A import job has been waiting for a worker for more than 5 minutes"}}]
+      - eval_time: 30m
+        alertname: OpenPrismErrors
+        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "More than 5% of the requests fail with a server error"}}]
+      - eval_time: 58m
+        alertname: OpenPrismBackupOverdue
+        exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {summary: "The last good backup is too old"}}]

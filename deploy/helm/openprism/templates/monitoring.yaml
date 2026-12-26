@@ -1,0 +1,36 @@
+{{- /* Metrics, alerts and dashboard for the Prometheus Operator (#126, deploy/monitoring/README.md). All off by default. */}}
+{{- if .Values.monitoring.serviceMonitor }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: openprism
+  labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: api}}
+  endpoints: [{port: http, path: /metrics, interval: 30s, scrapeTimeout: 10s}]
+{{- end }}
+{{- if .Values.monitoring.rules }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: openprism
+  labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
+{{- end }}
+{{- if .Values.monitoring.dashboard }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openprism-dashboard
+  labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  openprism.json: |-
+    {{- .Files.Get "files/dashboard.json" | nindent 4 }}
+{{- end }}

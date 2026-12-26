@@ -1,0 +1,5 @@
+Hello {{ name }},
+
+{{ problem }}
+
+What to do: deploy/backup/README.md in the OpenPrism repository. The runs are listed in the admin under Backup runs. You get this mail at most once a day until a backup succeeds.

@@ -9,8 +9,9 @@ django_asgi_app = get_asgi_application()  # must run before importing anything t
 from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
 
 from collab.routing import websocket_urlpatterns  # noqa: E402
+from common.observability import Observability  # noqa: E402
 
-application = ProtocolTypeRouter({
+application = Observability(ProtocolTypeRouter({
     'http': django_asgi_app,
     'websocket': URLRouter(websocket_urlpatterns),
-})
+}))

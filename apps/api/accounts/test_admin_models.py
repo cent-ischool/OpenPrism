@@ -16,6 +16,7 @@ from integrations.models import AiProfile, CredentialEvent, LlmUsage, UserCreden
 from jobs.models import Job
 from projects.models import Membership, Project, ProjectFile, Workspace, WorkspaceInvite
 from templates_app.models import Template
+from backups.models import BackupRun
 from accounts.models import PlatformInvite, ViewAsSession
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -52,6 +53,7 @@ class AdminModelTests(TestCase):
                                       expires_at=timezone.now() + datetime.timedelta(days=7))
         ViewAsSession.objects.create(actor=self.root, actor_email='root@example.com', target=self.ann, target_email='ann@example.com',
                                      reason='seed', expires_at=timezone.now())
+        BackupRun.objects.create(name='20260101T000000Z', ok=True)
         Template.objects.create(id='tpl', label='Template')
         ProjectVersion.objects.create(project=project, number=1, main_file='main.tex', engine='pdflatex', manifest_hash='h',
                                       manifest=[{'path': 'MANIFEST-SECRET'}], created_by=self.ann)

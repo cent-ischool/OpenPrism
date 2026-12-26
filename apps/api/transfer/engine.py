@@ -9,7 +9,7 @@ import logging
 
 from django.db import connection
 
-from common import secrets as job_secrets
+from common import metrics, secrets as job_secrets
 from jobs.models import Job
 from projects import storage
 from projects.models import Project
@@ -136,6 +136,7 @@ def _run_segment(job_id, segment):
         _fail(run, str(exc))
     except Exception as exc:
         log.exception('transfer job %s crashed', job_id)
+        metrics.job_crashed(job.type)
         _fail(run, f'Transfer failed: {exc}')
 
 

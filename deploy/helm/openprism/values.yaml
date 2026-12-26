@@ -146,6 +146,31 @@ workers:
     smtp: true          # the queue that sends account mail (accounts.tasks.send_email)
     resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: "1", memory: 2Gi, ephemeral-storage: 1Gi}}
 
+# Metrics, logs, alerts (#126). Runbook and the decision behind it: deploy/monitoring/README.md. The api pods serve
+# Prometheus metrics at :8000/metrics, inside the cluster only. serviceMonitor, rules and dashboard need the Prometheus
+# Operator (kube-prometheus-stack) in the cluster: with its CRDs missing the sync fails, so they are off by default.
+monitoring:
+  scrapeAnnotations: true       # prometheus.io/* on the api pods, for a Prometheus without the operator
+  serviceMonitor: false
+  rules: false                  # the alerts in files/alerts.yaml as a PrometheusRule
+  dashboard: false              # files/dashboard.json as a ConfigMap Grafana's sidecar picks up
+  labels: {}                    # extra labels the operator selects by, e.g. {release: kube-prometheus-stack}
+  namespace: ""                 # with networkPolicy.enabled: the namespace Prometheus runs in, allowed to reach the api
+
+# Scheduled backups of the database and the object store (#127). Runbook: deploy/backup/README.md. Off until there is an
+# S3-compatible bucket on ANOTHER host than Postgres and MinIO; its key pair is Secret openprism-backup.
+backup:
+  enabled: false
+  schedule: "30 7 * * *"        # UTC: 02:30 or 03:30 in Syracuse
+  keepDays: 30                  # the newest three are always kept; 0 = keep everything
+  maxAgeHours: 30               # superadmins are mailed when the last good backup is older
+  deadlineSeconds: 14400
+  s3:
+    endpoint: ""                # required when enabled, e.g. https://s3.us-east-1.amazonaws.com
+    bucket: ""                  # required when enabled
+    region: us-east-1
+    prefix: ""                  # optional folder inside the bucket
+
 # NetworkPolicies (#112). OFF by default: the cent cluster's CNI is flannel, which does not enforce them, so turning this on
 # there changes nothing until the cluster gets an enforcing CNI (Calico, Cilium, ...). See README, "Network policies".
 # When on: default deny, DNS, web <- anywhere (Caddy reaches the NodePort), web -> api, pods labelled openprism.io/data ->
