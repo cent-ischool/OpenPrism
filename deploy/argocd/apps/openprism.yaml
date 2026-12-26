@@ -39,6 +39,15 @@ spec:
           s3:
             host: storage.cent-su.org
             port: 9000
+          # PROOF OF CONCEPT (#127): the backup bucket is on the same server as the data, so it survives a mistake in the
+          # app or its bucket but NOT the loss of storage.cent-su.org. Move it to another host by changing `s3` here and
+          # the two BACKUP_S3_* repository secrets (deploy/backup/README.md).
+          backup:
+            enabled: true
+            s3:
+              endpoint: http://storage.cent-su.org:9000
+              bucket: openprism-backup
+              region: us-east-1
     - repoURL: https://github.com/cent-ischool/OpenPrism.git    # the SealedSecrets for this namespace
       targetRevision: main
       path: deploy/argocd/secrets
