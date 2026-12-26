@@ -1,0 +1,7 @@
+Hello {{ name }},
+
+A site administrator ({{ actor }}) opened OpenPrism as you see it, to check or troubleshoot something. They can look for up to {{ minutes }} minutes and cannot change anything. Your password, keys and sign-in methods are not shown to them.
+
+Their reason: {{ reason }}
+
+If you did not expect this, write to them or tell your workspace administrator.

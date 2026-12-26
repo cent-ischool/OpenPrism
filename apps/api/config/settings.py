@@ -211,7 +211,7 @@ FILE_UPLOAD_HANDLERS = ['common.uploads.PathMemoryHandler', 'common.uploads.Path
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'collab.auth.InviteAuthentication',  # `Bearer op2.…` invite tokens (project-scoped guests)
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'accounts.viewas.Authentication',  # JWT access tokens, with the limits of a superadmin viewing as someone else
     ],
     'DEFAULT_PERMISSION_CLASSES': ['collab.auth.IsRealUser'],  # guests only reach views that opt in
     'DEFAULT_PARSER_CLASSES': [
@@ -249,6 +249,7 @@ ADMIN_SESSION_HOURS = int(env('ADMIN_SESSION_HOURS', '8'))
 # Superadmins must have two-factor authentication to use the admin (on by default; compose and the test runner turn it off).
 E2E_SUPERUSER_TOKEN = env('E2E_SUPERUSER_TOKEN', '')  # dev/test stacks only (DEBUG): lets the browser suite make a superuser over HTTP
 SUPERADMIN_REQUIRE_MFA = env_bool('SUPERADMIN_REQUIRE_MFA', not TESTING)
+VIEW_AS_MINUTES = max(1, min(int(env('VIEW_AS_MINUTES', '30')), 120))  # how long a superadmin may view the app as someone (accounts/viewas.py)
 ADMIN_LOGIN_RATE_PER_15_MIN = int(env('ADMIN_LOGIN_RATE_PER_15_MIN', '10'))  # login form submissions per address
 SESSION_COOKIE_NAME = 'openprism_admin'
 SESSION_COOKIE_AGE = ADMIN_SESSION_HOURS * 3600

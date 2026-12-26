@@ -559,6 +559,9 @@ export default function AccountPage() {
       <main className="account-main">
         <h1>{t('Account settings')}</h1>
         {account && <p className="account-who">{account.name ? `${account.name} · ` : ''}{account.email}</p>}
+        {account?.viewAs ? (
+          <p data-testid="account-viewing">{t('Sign-in methods, keys and account changes are not shown while you view this account.')}</p>
+        ) : (<>
         <SignInMethodsSection />
         <EmailSection />
         <ChangePasswordSection />
@@ -571,6 +574,7 @@ export default function AccountPage() {
           <CredentialHistory load={myCredentialEvents} />
         </section>
         <DeleteAccountSection />
+        </>)}
       </main>
     </div>
   );

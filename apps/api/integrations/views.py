@@ -5,6 +5,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from accounts.viewas import viewing
 from collab.views import flush_room, live_room
 from common import ratelimit
 from django.conf import settings
@@ -190,8 +191,8 @@ def zotero_add(request, pk):
 
 # ---- workspace LLM provider -----------------------------------------------------------------------------------------
 
-def _llm_status(config, membership):
-    can_manage = membership.role in Membership.ADMIN_ROLES
+def _llm_status(config, membership, viewed=False):
+    can_manage = membership.role in Membership.ADMIN_ROLES and not viewed
     if config is None:
         return {'ok': True, 'configured': False, 'canManage': can_manage, 'canUse': False}
     body = {'ok': True, 'configured': True, 'endpoint': config.endpoint, 'model': config.model, 'canManage': can_manage,
@@ -209,7 +210,7 @@ def workspace_llm(request, pk):
     membership = membership_for(request.user, pk)
     config = AiProfile.objects.select_related('updated_by').filter(workspace_id=pk, profile=AiProfile.LLM).first()
     if request.method == 'GET':
-        return Response(_llm_status(config, membership))
+        return Response(_llm_status(config, membership, viewed=bool(viewing(request))))
     require_admin(request.user, pk)
     if request.method == 'DELETE':
         llmconfig.remove(membership.workspace, request.user)
@@ -223,10 +224,11 @@ def workspace_llm(request, pk):
     return Response(_llm_status(config, membership))
 
 
-def _ai_status(workspace, membership):
+def _ai_status(workspace, membership, viewed=False):
     """Every profile of a workspace. Members see which exist and whether they can use them; owners and admins also see the
-    endpoint, model, last four characters and daily limit (never the key)."""
-    can_manage = membership.role in Membership.ADMIN_ROLES
+    endpoint, model, last four characters and daily limit (never the key). A superadmin viewing as one of them
+    (`viewed`, accounts/viewas.py) gets the members' answer: nothing about keys."""
+    can_manage = membership.role in Membership.ADMIN_ROLES and not viewed
     rows = aiprofiles.status(workspace)
     profiles = {}
     for name, row in rows.items():
@@ -248,7 +250,7 @@ def _ai_status(workspace, membership):
 def workspace_ai(request, pk):
     """All AI settings (AI model, Search, Vision, MinerU) of a workspace (#78)."""
     membership = membership_for(request.user, pk)
-    return Response(_ai_status(membership.workspace, membership))
+    return Response(_ai_status(membership.workspace, membership, viewed=bool(viewing(request))))
 
 
 @api_view(['PUT', 'DELETE'])
@@ -278,7 +280,7 @@ def _project_ai_access(request, pk):
     membership = Membership.objects.get(workspace=project.workspace, user=request.user)
     can_manage = membership.role in Membership.ADMIN_ROLES or (
         project.created_by_id == request.user.id and membership.role in Membership.WRITE_ROLES)
-    return project, membership, can_manage
+    return project, membership, can_manage and not viewing(request)  # viewing as someone shows nothing about keys
 
 
 def _project_ai_status(project, membership, can_manage):

@@ -4,6 +4,8 @@ passwords and tokens are not shown, accounts are created by registration (or `ma
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.models import LogEntry
+from django.http import HttpResponseRedirect
+from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 from django.urls import path
 from django import forms
@@ -17,7 +19,7 @@ from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
 
 from . import invitations, superadmins
-from .models import PlatformInvite, User
+from .models import PlatformInvite, User, ViewAsSession
 
 admin.site.unregister(Group)  # permissions and groups mean nothing here: only superusers use the admin
 # simplejwt registers these itself. OutstandingToken holds whole refresh tokens, which are credentials: never list them.
@@ -46,6 +48,11 @@ class UserForm(forms.ModelForm):
         return data
 
 
+class ViewAsForm(forms.Form):
+    reason = forms.CharField(max_length=500, widget=forms.Textarea(attrs={'rows': 3, 'cols': 60}),
+                             help_text='Kept in the log and included in the mail to this person.')
+
+
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
     form = UserForm
@@ -55,6 +62,7 @@ class UserAdmin(admin.ModelAdmin):
     ordering = ('-created_at',)
     fields = ('email', 'name', 'is_active', 'is_staff', 'is_superuser', 'email_verified_at', 'created_at', 'id')
     readonly_fields = ('email', 'email_verified_at', 'created_at', 'id')  # the address is the login: it is not edited here
+    change_form_template = 'admin/accounts/user/change_form.html'
     actions = ['mark_email_verified', 'reset_two_factor', 'send_password_reset', 'clear_lockouts']
     list_per_page = 50
 
@@ -62,6 +70,35 @@ class UserAdmin(admin.ModelAdmin):
         # Only a superuser changes who is staff or superuser (every admin user is one, but do not rely on that).
         extra = () if request.user.is_superuser else ('is_staff', 'is_superuser')
         return (*super().get_readonly_fields(request, obj), *extra)
+
+    def get_urls(self):
+        return [path('<uuid:pk>/view-as/', self.admin_site.admin_view(self.view_as), name='accounts_user_view_as'),
+                *super().get_urls()]
+
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        from . import viewas
+        target = self.get_object(request, object_id)
+        return super().change_view(request, object_id, form_url, {
+            **(extra_context or {}), 'can_view_as': target is not None and not viewas.refusal(request.user, target)})
+
+    def view_as(self, request, pk):
+        """*View as this person* (v0.2.0, #119): asks for a reason, then opens the app in the new tab this form targets. The
+        one-time code is in the URL fragment, which browsers send to no server."""
+        from . import viewas
+        target = get_object_or_404(User, pk=pk)
+        form = ViewAsForm(request.POST or None)
+        why_not = viewas.refusal(request.user, target)
+        if request.method == 'POST' and not why_not and form.is_valid():
+            try:
+                code, _ = viewas.start(request.user, target, form.cleaned_data['reason'])
+                response = HttpResponseRedirect(f'/view-as#{code}')
+                response['Cache-Control'] = 'no-store'
+                return response
+            except viewas.ViewAsError as e:
+                form.add_error('reason', str(e))
+        context = {**self.admin_site.each_context(request), 'title': f'View as {target.email}', 'form': form, 'target': target,
+                   'why_not': why_not, 'minutes': settings.VIEW_AS_MINUTES, 'opts': self.model._meta}
+        return TemplateResponse(request, 'admin/accounts/user/view_as.html', context)
 
     @admin.display(boolean=True, description='Email verified', ordering='email_verified_at')
     def verified(self, obj):
@@ -115,6 +152,32 @@ class UserAdmin(admin.ModelAdmin):
             user.save(update_fields=['email_verified_at'])  # the save also updates the allauth address row
             count += 1
         self.message_user(request, f'{count} account(s) marked verified.')
+
+
+@admin.register(ViewAsSession)
+class ViewAsSessionAdmin(ReadOnlyAdmin):
+    """Who viewed the app as whom, why, when and for how long (v0.2.0, #122)."""
+    list_display = ('created_at', 'actor_email', 'target_email', 'reason', 'state', 'duration')
+    search_fields = ('actor_email', 'target_email', 'reason')
+    fields = ('actor_email', 'target_email', 'reason', 'state', 'created_at', 'started_at', 'expires_at', 'ended_at', 'duration')
+    readonly_fields = ('state', 'duration')
+    ordering = ('-created_at',)
+    date_hierarchy = 'created_at'
+
+    @admin.display(description='Status')
+    def state(self, obj):
+        if obj.started_at is None:
+            return 'Never opened'
+        if obj.ended_at:
+            return 'Stopped'
+        return 'Viewing now' if obj.expires_at > timezone.now() else 'Ran out'
+
+    @admin.display(description='Duration')
+    def duration(self, obj):
+        if obj.started_at is None:
+            return '-'
+        seconds = int((min(obj.ended_at or timezone.now(), obj.expires_at) - obj.started_at).total_seconds())
+        return f'{seconds // 60} min {seconds % 60} s'
 
 
 @admin.register(LogEntry)

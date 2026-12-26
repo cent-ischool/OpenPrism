@@ -41,6 +41,8 @@ def authorize(token, project_param, raw_path):
         raise Reject(1008, 'Unauthorized')
     if claims.scope != urltokens.PROJECT or not project_param or claims.project_id != project_param:
         raise Reject(1008, 'Project mismatch')
+    if claims.view_as:  # a superadmin viewing as this person never joins: they would appear to others as a participant
+        raise Reject(1008, 'Not available while viewing as someone else')
     if getattr(principal, 'is_guest', False):
         project_id, can_write, invite_id = principal.project_id, principal.can_write, principal.invite_id
     else:

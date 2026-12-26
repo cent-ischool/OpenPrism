@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getWorkspaceAi, listWorkspaceLlmModels, removeWorkspaceAiProfile, saveWorkspaceAiProfile, testWorkspaceLlm } from '../api/client';
 import type { AiProfileName, AiProfileStatus, WorkspaceAiStatus } from '../api/client';
-import { FieldError } from '@design';
+import { FieldError, roleAllows, useWorkspace } from '@design';
 import AiProfileForm from './AiProfileForm';
 
 type Extra = Exclude<AiProfileName, 'llm'>;
@@ -57,6 +57,7 @@ function Section({ workspaceId, profile, saved, canManage, onSaved }: {
  */
 export default function WorkspaceAiProfiles({ workspaceId, kind, onStatus }: Props) {
   const { t } = useTranslation();
+  const manage = roleAllows(useWorkspace()).manage;
   const [status, setStatus] = useState<WorkspaceAiStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,7 +82,7 @@ export default function WorkspaceAiProfiles({ workspaceId, kind, onStatus }: Pro
       ) : (
         <p className="muted" data-testid="ws-ai-team-note">{t('Personal keys are not used in a team workspace. An admin sets the AI settings here for all its projects.')}</p>
       )}
-      {SECTIONS.map((p) => <Section key={p} workspaceId={workspaceId} profile={p} saved={status.profiles[p]} canManage={Boolean(status.canManage)} onSaved={onSaved} />)}
+      {SECTIONS.map((p) => <Section key={p} workspaceId={workspaceId} profile={p} saved={status.profiles[p]} canManage={manage && Boolean(status.canManage)} onSaved={onSaved} />)}
     </div>
   );
 }

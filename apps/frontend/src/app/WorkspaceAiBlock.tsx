@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getWorkspaceLlm, listWorkspaceLlmModels, removeWorkspaceLlm, saveWorkspaceLlm, testWorkspaceLlm, workspaceCredentialEvents } from '../api/client';
 import type { WorkspaceLlmStatus } from '../api/client';
-import { Button, FieldError } from '@design';
+import { Button, FieldError, roleAllows, useWorkspace } from '@design';
 import CredentialHistory from './CredentialHistory';
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
 /** The workspace's AI provider. Everyone sees whether one is set; owners and admins can set, rotate and remove it. */
 export default function WorkspaceAiBlock({ workspaceId, onStatus, onConfirm }: Props) {
   const { t } = useTranslation();
+  const allowed = roleAllows(useWorkspace()).manage;
   const [status, setStatus] = useState<WorkspaceLlmStatus | null>(null);
   const [endpoint, setEndpoint] = useState('');
   const [model, setModel] = useState('');
@@ -125,7 +126,7 @@ export default function WorkspaceAiBlock({ workspaceId, onStatus, onConfirm }: P
       }
     });
 
-  if (!status.canManage) {
+  if (!status.canManage || !allowed) {
     return (
       <div className="home-block" data-testid="ws-ai">
         <h2>{t('AI provider')}</h2>

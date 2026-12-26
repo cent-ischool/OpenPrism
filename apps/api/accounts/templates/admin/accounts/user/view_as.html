@@ -1,0 +1,20 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'admin:accounts_user_changelist' %}">Users</a> &rsaquo; <a href="{% url 'admin:accounts_user_change' target.pk %}">{{ target.email }}</a> &rsaquo; View as this person</div>{% endblock %}
+{% block content %}
+<div id="content-main">
+{% if why_not %}
+<ul class="messagelist"><li class="error">{{ why_not }}</li></ul>
+{% else %}
+<p>Opens the app in a new tab exactly as {{ target.email }} sees it, for {{ minutes }} minutes.</p>
+<ul>
+<li>You can look at everything their role allows, but change nothing.</li>
+<li>Their keys, sign-in methods and sign-in history stay hidden.</li>
+<li>This is logged under <a href="{% url 'admin:accounts_viewassession_changelist' %}">View as sessions</a>, and they get a mail with your address and the reason.</li>
+</ul>
+<form method="post" target="_blank" rel="noopener">{% csrf_token %}
+{{ form.as_p }}
+<input type="submit" value="Open the app as this person" class="default">
+</form>
+{% endif %}
+</div>
+{% endblock %}
