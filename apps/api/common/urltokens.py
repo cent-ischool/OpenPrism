@@ -3,7 +3,10 @@
 
 A token is `ut1.` + a signed, timestamped payload naming its principal (an account or an invite-link guest), its scope
 (`project` with a project id, or `import`) and nothing else; it lives URL_TOKEN_SECONDS. The principal is re-checked on
-every use, so removing someone from a workspace or revoking their invite link takes effect at once."""
+every use, so removing someone from a workspace or revoking their invite link takes effect at once.
+
+A token minted while a superadmin views the app as someone (accounts/viewas.py) also names that viewing session: whoever
+verifies it must apply its limits (`UrlTokenAuthentication` does) or refuse it (the collaboration websocket does)."""
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -25,6 +28,7 @@ class UrlClaims:
     """What a URL token allows (DRF puts it in request.auth)."""
     scope: str
     project_id: str | None
+    view_as: str | None = None  # the ViewAsSession it was minted in
 
 
 def mint(principal, scope, project_id=None):
@@ -32,6 +36,9 @@ def mint(principal, scope, project_id=None):
     if scope not in (PROJECT, IMPORT) or (scope == PROJECT) != bool(project_id):
         raise ValueError('bad scope')
     who = {'g': principal.invite_id} if getattr(principal, 'is_guest', False) else {'u': str(principal.id)}
+    session = getattr(principal, 'view_as', None)
+    if session is not None:
+        who['v'] = str(session.pk)
     token = PREFIX + signing.dumps({**who, 's': scope, 'p': str(project_id) if project_id else None}, salt=SALT, compress=False)
     return token, timezone.now() + timedelta(seconds=settings.URL_TOKEN_SECONDS)
 
@@ -49,7 +56,7 @@ def verify(token):
         raise InvalidUrlToken('This link has expired.') from None
     except signing.BadSignature:
         raise InvalidUrlToken('Invalid URL token.') from None
-    claims = UrlClaims(data.get('s'), data.get('p'))
+    claims = UrlClaims(data.get('s'), data.get('p'), data.get('v'))
     if data.get('g'):
         invite = CollabInvite.objects.filter(pk=data['g'], expires_at__gt=timezone.now()).first()
         if invite is None or (claims.project_id and str(invite.project_id) != claims.project_id):

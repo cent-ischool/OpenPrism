@@ -1,6 +1,7 @@
 from django.core.exceptions import ValidationError
 from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework_simplejwt.authentication import JWTAuthentication
+
+from accounts.viewas import Authentication, attach
 
 from .models import Membership, Project
 
@@ -33,7 +34,7 @@ def user_projects(user):
     return Project.objects.filter(workspace__memberships__user=user)
 
 
-class UrlTokenAuthentication(JWTAuthentication):
+class UrlTokenAuthentication(Authentication):
     """The usual header credentials (invite token, then JWT), or a scoped URL token (common.urltokens) in `?token=`.
 
     Only for endpoints loaded by <img>/<object>/EventSource, which cannot set headers. `?token=` accepts nothing else:
@@ -50,6 +51,9 @@ class UrlTokenAuthentication(JWTAuthentication):
         if not token:
             return None
         try:
-            return urltokens.verify(token)
+            principal, claims = urltokens.verify(token)
         except urltokens.InvalidUrlToken as exc:
             raise AuthenticationFailed(str(exc))
+        if claims.view_as:  # minted while a superadmin was viewing: the same limits, for as long as they view
+            attach(request, principal, claims.view_as)
+        return principal, claims

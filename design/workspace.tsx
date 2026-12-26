@@ -49,6 +49,14 @@ export interface WorkspaceContextValue {
   guest: boolean;
   myRole: (ws?: Workspace) => WorkspaceRole;
   isAdmin: (ws?: Workspace) => boolean;
+  /**
+   * Owners and admins of a team workspace: show the UI as another role would see it. It changes what is shown, never what
+   * the API allows. `myRole`/`isAdmin` already answer for the previewed role; for permissions a component gets from the
+   * server, combine them with `roleAllows(ws)`. Absent for everyone else.
+   */
+  preview?: { role: WorkspaceRole | null; roles: WorkspaceRole[]; set: (role: WorkspaceRole | null) => void };
+  /** A superadmin is viewing the app as this account: nothing can be changed, and `signOut` stops viewing. */
+  viewing?: boolean;
   setActive: (id: string) => void;
   createWorkspace: (name: string) => Promise<Workspace>;
   renameWorkspace: (id: string, name: string) => Promise<void>;
@@ -64,6 +72,14 @@ export interface WorkspaceContextValue {
   signOut: () => void;
   /** Superadmins only: open the Django admin in a new tab without a second sign-in. Absent for everyone else. */
   openAdmin?: () => Promise<void>;
+}
+
+/** What the previewed role leaves of the permissions the server granted; everything when nothing is previewed. */
+export function roleAllows(ws: Pick<WorkspaceContextValue, 'preview'>) {
+  const role = ws.preview?.role;
+  const manage = !role || role === 'Owner' || role === 'Admin';
+  const write = manage || role === 'Editor';
+  return { manage, write, comment: write || role === 'Commenter' };
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

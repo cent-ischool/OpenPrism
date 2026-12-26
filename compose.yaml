@@ -91,6 +91,8 @@ services:
       ORCID_SANDBOX: ${ORCID_SANDBOX:-0}
       E2E_SUPERUSER_TOKEN: ${E2E_SUPERUSER_TOKEN:-} # dev only: the browser suite makes superusers over HTTP with it (accounts/e2e.py)
       SUPERADMIN_REQUIRE_MFA: ${SUPERADMIN_REQUIRE_MFA:-0} # 1: superadmins need two-factor authentication to use /admin/ (the application's default; compose stays off for the browser suite)
+      ADMIN_LOGIN_RATE_PER_15_MIN: ${ADMIN_LOGIN_RATE_PER_15_MIN:-10} # login form submissions per address; the browser suite needs more
+      VIEW_AS_MINUTES: ${VIEW_AS_MINUTES:-30} # how long a superadmin may view the app as someone else
       REGISTRATION_MODE: ${REGISTRATION_MODE:-open} # invite: only invited addresses may register (the application's default; compose stays open for development and the browser suite)
       WORKSPACE_INVITES_ALLOW_SIGNUP: ${WORKSPACE_INVITES_ALLOW_SIGNUP:-1} # in invite mode, workspace invitations also open the door
       ACCESS_CONTACT_EMAIL: ${ACCESS_CONTACT_EMAIL:-} # shown on the closed sign-up pages

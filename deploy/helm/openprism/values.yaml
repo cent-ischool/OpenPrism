@@ -87,6 +87,8 @@ registration:
 # (default) a superadmin must have it to use /admin/. Enrol BEFORE upgrading from v0.1.2 (README, "Two-factor").
 auth:
   superadminRequireMfa: true
+  # How long a superadmin may view the app as someone else, read-only (v0.2.0; 1-120 minutes, then they start again).
+  viewAsMinutes: 30
 
 # Extra ConfigMap entries (or overrides), e.g. SERVER_LLM_KEY_USERS. Defaults are the application's own.
 config:

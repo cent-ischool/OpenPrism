@@ -12,7 +12,7 @@ import {
   updateProfile
 } from '../api/client';
 import type { Account } from '../api/client';
-import { getInviteToken, getSession, initSession, subscribeSession } from '../api/auth';
+import { endViewing, isViewing, getInviteToken, getSession, initSession, subscribeSession } from '../api/auth';
 
 /** Someone acting through an invite link, without an account. */
 export interface GuestInfo {
@@ -75,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearCollabToken();
       return; // clearing notified listeners, which re-runs resolve()
     }
-    if (!getSession()) {
+    if (!getSession() && !isViewing()) {
       setState({ status: 'anonymous' });
       return;
     }
@@ -84,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (stillCurrent()) setState({ status: 'user', account });
     } catch {
       // The session was rejected (apiFetch already cleared it) or the server is unreachable.
+      if (isViewing()) return endViewing('expired'); // never a sign-in form in a tab that views as someone
       if (stillCurrent()) setState({ status: 'anonymous' });
     }
   }, []);

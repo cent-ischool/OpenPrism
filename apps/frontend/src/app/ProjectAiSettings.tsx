@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getProjectAi, listProjectAiModels, projectCredentialEvents, removeProjectAiProfile, saveProjectAiProfile, testProjectAi } from '../api/client';
 import type { AiProfileName, ProjectAiProfileStatus, ProjectAiStatus } from '../api/client';
-import { Button, FieldError } from '@design';
+import { Button, FieldError, roleAllows, useWorkspace } from '@design';
 import AiProfileForm from './AiProfileForm';
 import CredentialHistory from './CredentialHistory';
 
@@ -59,6 +59,7 @@ function Card({ projectId, profile, status, canManage, onSaved }: {
  */
 export default function ProjectAiSettings({ projectId, onStatus }: { projectId: string; onStatus: (msg: string) => void }) {
   const { t } = useTranslation();
+  const manage = roleAllows(useWorkspace()).manage;
   const [status, setStatus] = useState<ProjectAiStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,12 +82,12 @@ export default function ProjectAiSettings({ projectId, onStatus }: { projectId: 
   return (
     <div className="aikeys" data-testid="project-ai">
       <p className="muted">
-        {status.canManage
+        {manage && status.canManage
           ? t('Each setting follows the workspace unless you override it here. Overriding one leaves the others inherited.')
           : t('These settings come from the workspace unless the project overrides them. Workspace owners and admins can change them.')}
       </p>
-      {ORDER.map((p) => <Card key={p} projectId={projectId} profile={p} status={status.profiles[p]} canManage={Boolean(status.canManage)} onSaved={onSaved} />)}
-      {status.canManage && <CredentialHistory load={loadEvents} reloadKey={status} />}
+      {ORDER.map((p) => <Card key={p} projectId={projectId} profile={p} status={status.profiles[p]} canManage={manage && Boolean(status.canManage)} onSaved={onSaved} />)}
+      {manage && status.canManage && <CredentialHistory load={loadEvents} reloadKey={status} />}
     </div>
   );
 }

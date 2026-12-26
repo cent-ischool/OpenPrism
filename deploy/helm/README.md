@@ -359,6 +359,14 @@ superadmin who has one for the code at its login form. **Upgrading from v0.1.2 c
 Secrets are encrypted with `CREDENTIAL_ENCRYPTION_KEY`: losing that key makes every second factor unreadable (the
 recovery above applies to each person).
 
+## Viewing the app as someone else (v0.2.0)
+
+A superadmin opens a user in `/admin/`, chooses *View as this person*, gives a reason and gets the app in a new tab as that
+person sees it, **read-only**, for `auth.viewAsMinutes` (30). It is refused for staff, superadmins and inactive accounts.
+The person is mailed the superadmin's address and the reason, and `/admin/` -> *View as sessions* keeps who, whom, why,
+when and how long. To end one that is still running, make the superadmin inactive or no longer a superuser; otherwise it
+ends with *Stop viewing* or by itself.
+
 ## Django admin (v0.1.1, #79)
 
 `https://<host>/admin/` is the Django admin for superadmins. It needs no chart change: Caddy sends everything to the `web`

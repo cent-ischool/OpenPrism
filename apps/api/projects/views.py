@@ -18,6 +18,7 @@ from rest_framework.response import Response
 
 from ai import arxiv
 from ai.i18n import get_lang
+from accounts import viewas
 from collab.auth import IsUserOrGuest
 from common import ratelimit, urltokens
 from common.uploads import PathMultiPartParser, upload_path
@@ -477,6 +478,8 @@ def url_token(request):
     if scope == urltokens.IMPORT:
         if getattr(request.user, 'is_guest', False):
             raise PermissionDenied('Guests cannot import projects.')
+        if viewas.viewing(request):
+            raise PermissionDenied(viewas.REFUSED)
         token, expires = urltokens.mint(request.user, urltokens.IMPORT)
     elif scope == urltokens.PROJECT:
         project = get_project(request, b.get('projectId'))

@@ -91,3 +91,25 @@ class SignInEvent(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['user', '-created_at'])]
+
+
+class ViewAsSession(models.Model):
+    """A superadmin viewed the app as someone else (v0.2.0, #122): who, whom, why, when and how long. This row is both the
+    log and the switch: a viewing token works only while its session runs. The addresses outlive the accounts. Written only
+    by accounts/viewas.py."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='+')
+    actor_email = models.EmailField()
+    target = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='+')
+    target_email = models.EmailField()
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)  # the app was opened; blank: the link was never used
+    expires_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)    # stopped by hand; blank: ran until expires_at
+
+    class Meta:
+        indexes = [models.Index(fields=['-created_at'])]
+
+    def __str__(self):
+        return f'{self.actor_email} as {self.target_email}'

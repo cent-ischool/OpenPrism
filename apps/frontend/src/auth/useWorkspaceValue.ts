@@ -53,6 +53,8 @@ export function useAccountWorkspaces(account: Account, signOut: () => void): Wor
   const [activeId, setActiveId] = useState<string | null>(() => readActive(account.id));
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Preview as a role (#124): in memory only, for one workspace; switching workspaces or reloading ends it.
+  const [preview, setPreview] = useState<{ workspaceId: string; role: WorkspaceRole } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +88,9 @@ export function useAccountWorkspaces(account: Account, signOut: () => void): Wor
 
     const roleIn = (ws: Workspace): WorkspaceRole => ws.members.find((m) => m.userId === account.id)?.role || 'Viewer';
     const activeDto = dtos.find((w) => w.id === active.id)!;
+    const mayPreview = active.kind === 'Team' && !account.viewAs && ['Owner', 'Admin'].includes(roleIn(active));
+    const previewRole = mayPreview && preview?.workspaceId === active.id ? preview.role : null;
+    const shownRole = (ws: Workspace) => (previewRole && ws.id === active.id ? previewRole : roleIn(ws));
 
     return {
       user: me,
@@ -93,9 +98,12 @@ export function useAccountWorkspaces(account: Account, signOut: () => void): Wor
       workspaces,
       active,
       guest: false,
-      myRole: (ws = active) => roleIn(ws),
-      isAdmin: (ws = active) => ['Owner', 'Admin'].includes(roleIn(ws)),
+      myRole: (ws = active) => shownRole(ws),
+      isAdmin: (ws = active) => ['Owner', 'Admin'].includes(shownRole(ws)),
+      ...(mayPreview ? { preview: { role: previewRole, roles: [...(roleIn(active) === 'Owner' ? ['Admin' as const] : []), 'Editor', 'Commenter', 'Viewer'], set: (role) => setPreview(role ? { workspaceId: active.id, role } : null) } } : {}),
+      viewing: Boolean(account.viewAs),
       setActive: (id) => {
+        if (id !== active.id) setPreview(null);
         setActiveId(id);
         writeActive(account.id, id);
       },
@@ -122,7 +130,7 @@ export function useAccountWorkspaces(account: Account, signOut: () => void): Wor
       signOut,
       ...(account.isSuperuser ? { openAdmin } : {})
     };
-  }, [dtos, activeId, account, replace, signOut]);
+  }, [dtos, activeId, account, preview, replace, signOut]);
 
   return { value, error, retry: () => setAttempt((n) => n + 1) };
 }

@@ -14,10 +14,15 @@ import { useAuth } from '../auth/AuthProvider';
 import type { GuestInfo } from '../auth/AuthProvider';
 import { guestWorkspaces, useAccountWorkspaces } from '../auth/useWorkspaceValue';
 import { LoadFailed, Splash } from '../auth/Screens';
+import ViewAsPage from './ViewAsPage';
+import { PreviewBar, ViewingBar } from './ModeBars';
+import { stopViewing } from '../api/auth';
 import type { Account } from '../api/client';
 
 export default function App() {
   const { state } = useAuth();
+  const { pathname } = useLocation();
+  if (pathname === '/view-as') return state.status === 'loading' ? <Splash /> : <ViewAsPage />; // whoever this tab is
   switch (state.status) {
     case 'loading':
       return <Splash />;
@@ -76,14 +81,25 @@ function GuestEditor({ guest }: { guest: GuestInfo }) {
 
 /** Signed in: the real app, with the account's workspaces loaded before anything renders. */
 function AccountRoutes({ account }: { account: Account }) {
+  return (
+    <div className="mode-frame">
+      {account.viewAs && <ViewingBar account={account} />}
+      <AccountBody account={account} />
+    </div>
+  );
+}
+
+function AccountBody({ account }: { account: Account }) {
   if (account.verificationRequired) {
     // Nothing else works until the address is confirmed (REQUIRE_EMAIL_VERIFICATION), so do not even load workspaces.
     return (
-      <Routes>
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
-        <Route path="/confirm-email" element={<ConfirmEmailChangePage />} />
-        <Route path="*" element={<VerifyGate email={account.email} />} />
-      </Routes>
+      <div className="mode-body">
+        <Routes>
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/confirm-email" element={<ConfirmEmailChangePage />} />
+          <Route path="*" element={<VerifyGate email={account.email} />} />
+        </Routes>
+      </div>
     );
   }
   return <VerifiedAccountRoutes account={account} />;
@@ -91,18 +107,21 @@ function AccountRoutes({ account }: { account: Account }) {
 
 function VerifiedAccountRoutes({ account }: { account: Account }) {
   const { signOut } = useAuth();
-  const { value, error, retry } = useAccountWorkspaces(account, () => void signOut());
+  const { value, error, retry } = useAccountWorkspaces(account, () => void (account.viewAs ? stopViewing() : signOut()));
   const [params] = useSearchParams();
-  if (error) return <LoadFailed message={error} onRetry={retry} onSignOut={() => void signOut()} />;
-  if (!value) return <Splash />;
+  if (error) return <div className="mode-body"><LoadFailed message={error} onRetry={retry} onSignOut={() => void (account.viewAs ? stopViewing() : signOut())} /></div>;
+  if (!value) return <div className="mode-body"><Splash /></div>;
   const afterLogin = safeNext(params.get('next')) ?? '/projects';
   return (
     <WorkspaceProvider value={value}>
+      <PreviewBar />
+      <div className="mode-body">
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/projects" element={<ProjectPage />} />
         <Route path="/editor/:projectId" element={<EditorPage />} />
-        <Route path="/collab" element={<CollabJoinPage />} />
+        {/* An invite link would turn this tab into a guest who can write: not while viewing as someone. */}
+        {!account.viewAs && <Route path="/collab" element={<CollabJoinPage />} />}
         <Route path="/account" element={<AccountPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -111,10 +130,13 @@ function VerifiedAccountRoutes({ account }: { account: Account }) {
         <Route path="/register" element={<Navigate to={afterLogin} replace />} />
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Routes>
-      <div className="app-banners">
-        {account.emailVerified === false && <VerifyBanner email={account.email} />}
-        <KeysMovedNotice accountId={account.id} />
       </div>
+      {!account.viewAs && ( // both would act on the account, and the old keys in this browser are not that person's
+        <div className="app-banners">
+          {account.emailVerified === false && <VerifyBanner email={account.email} />}
+          <KeysMovedNotice accountId={account.id} />
+        </div>
+      )}
     </WorkspaceProvider>
   );
 }

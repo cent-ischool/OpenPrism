@@ -1,4 +1,4 @@
-import { apiFetch, cachedUrlToken, clearInviteToken, clearSession, ensureUrlToken, getInviteToken, getSession, setInviteToken, setSession } from './auth';
+import { startViewing, apiFetch, cachedUrlToken, clearInviteToken, clearSession, ensureUrlToken, getInviteToken, getSession, setInviteToken, setSession } from './auth';
 
 export interface ProjectMeta {
   id: string;
@@ -789,6 +789,18 @@ export interface Account {
   isSuperuser?: boolean;
   /** False for an account that signs in through a provider or a passkey and has set no password. */
   hasPassword?: boolean;
+  /** Set while a superadmin views the app as this account: who they are and when it ends. */
+  viewAs?: { actor: string; expiresAt: string } | null;
+}
+
+/** Exchange the one-time code from the admin's *View as this person* and turn this tab into that view. */
+export async function openViewAs(code: string): Promise<void> {
+  const res = await fetch('/api/admin/impersonate', { // no Authorization: the code is the credential
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code })
+  });
+  const body = (await res.json().catch(() => ({}))) as { access?: string; expiresIn?: number; error?: string };
+  if (!res.ok || !body.access || !body.expiresIn) throw new Error(body.error || `HTTP ${res.status}`);
+  startViewing(body.access, body.expiresIn);
 }
 
 async function authCall<T>(url: string, body: unknown): Promise<T> {

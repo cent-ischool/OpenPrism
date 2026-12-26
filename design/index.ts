@@ -7,5 +7,5 @@ export { AuthScreen, ClosedSignup, ServiceUnavailable } from './AuthScreen';
 export type { AuthMode, AuthValues } from './AuthScreen';
 export { useTheme, setTheme, initTheme } from './theme';
 export type { ThemePref } from './theme';
-export { WorkspaceProvider, useWorkspace } from './workspace';
+export { WorkspaceProvider, useWorkspace, roleAllows } from './workspace';
 export type { Workspace, WorkspaceRole, WorkspaceMember, AccountUser, WorkspaceContextValue } from './workspace';
