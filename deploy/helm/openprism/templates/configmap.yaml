@@ -26,6 +26,7 @@ data:
   WORKSPACE_INVITES_ALLOW_SIGNUP: {{ ternary "1" "0" .Values.registration.workspaceInvitesAllowSignup | quote }}
   ACCESS_CONTACT_EMAIL: {{ .Values.registration.contactEmail | quote }}
   PLATFORM_INVITE_DAYS: {{ .Values.registration.inviteDays | quote }}
+  BACKUP_MAX_AGE_HOURS: {{ ternary .Values.backup.maxAgeHours 0 .Values.backup.enabled | quote }}
   {{- range $k, $v := .Values.config }}
   {{ $k }}: {{ $v | quote }}
   {{- end }}

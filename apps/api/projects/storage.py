@@ -17,19 +17,24 @@ def _add_content_md5(params, **_):
     params['headers']['Content-MD5'] = base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode()
 
 
-def _client(endpoint):
+def make_client(endpoint, region, access_key, secret_key):
+    """An S3 client set up for the stores we meet (also the backup store, backups/store.py)."""
     client = boto3.client(
         's3',
         endpoint_url=endpoint,
-        region_name=settings.S3_REGION,
-        aws_access_key_id=settings.S3_ACCESS_KEY_ID,
-        aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
+        region_name=region,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
         # Only send/check the new flexible checksums where S3 requires them: MinIO and Garage do not all support them.
         config=Config(s3={'addressing_style': 'path'}, signature_version='s3v4',
                       request_checksum_calculation='when_required', response_checksum_validation='when_required'),
     )
     client.meta.events.register('before-call.s3.DeleteObjects', _add_content_md5)
     return client
+
+
+def _client(endpoint):
+    return make_client(endpoint, settings.S3_REGION, settings.S3_ACCESS_KEY_ID, settings.S3_SECRET_ACCESS_KEY)
 
 
 @lru_cache(maxsize=1)

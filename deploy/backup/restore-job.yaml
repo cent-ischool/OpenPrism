@@ -1,0 +1,46 @@
+# Restores one backup into the namespace it is applied to (deploy/backup/README.md). It reads that namespace's
+# openprism-app-creds (which database and bucket), openprism-core (the credential key) and openprism-backup (the store).
+# It refuses a database that has tables and a bucket that holds anything else. Fill in the __NAMES__ with sed.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openprism-restore
+  labels: {app.kubernetes.io/name: restore, app.kubernetes.io/part-of: openprism}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 14400
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: restore, app.kubernetes.io/part-of: openprism, openprism.io/data: "true", openprism.io/internet: "true"}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: ghcr-login-secret}]
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: restore
+          image: __API_IMAGE__
+          command: ["python", "-u", "manage.py", "restore_backup", "__BACKUP__", "--into", "__DB_NAME__"]
+          env:
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: db-password}}}
+            - {name: DATABASE_URL, value: "postgres://__DB_USER__:$(DB_PASSWORD)@__DB_HOST__:5432/__DB_NAME__"}
+            - {name: REDIS_URL, value: "redis://not-used.invalid:6379/0"}   # a restore must never touch production's queues
+            - {name: APP_BASE_URL, value: "https://not-used.invalid"}
+            - {name: DJANGO_SECRET_KEY, valueFrom: {secretKeyRef: {name: openprism-core, key: DJANGO_SECRET_KEY}}}
+            - {name: CREDENTIAL_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: openprism-core, key: CREDENTIAL_ENCRYPTION_KEY}}}
+            - {name: S3_ENDPOINT_URL, value: "__S3_ENDPOINT__"}
+            - {name: S3_REGION, value: us-east-1}
+            - {name: S3_BUCKET, value: "__S3_BUCKET__"}
+            - {name: S3_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: s3-access-key}}}
+            - {name: S3_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: s3-secret-key}}}
+            - {name: BACKUP_S3_ENDPOINT_URL, value: "__BACKUP_ENDPOINT__"}
+            - {name: BACKUP_S3_BUCKET, value: "__BACKUP_BUCKET__"}
+            - {name: BACKUP_S3_REGION, value: "__BACKUP_REGION__"}
+            - {name: BACKUP_S3_PREFIX, value: "__BACKUP_PREFIX__"}
+            - {name: BACKUP_S3_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: openprism-backup, key: BACKUP_S3_ACCESS_KEY_ID}}}
+            - {name: BACKUP_S3_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: openprism-backup, key: BACKUP_S3_SECRET_ACCESS_KEY}}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 64Mi}}

@@ -21,6 +21,11 @@ fi
 garage bucket info "$BUCKET" >/dev/null 2>&1 || garage bucket create "$BUCKET"
 garage key info "$KEY_ID" >/dev/null 2>&1 || garage key import --yes -n openprism-dev "$KEY_ID" "$SECRET"
 garage bucket allow --read --write --owner "$BUCKET" --key "$KEY_ID"
+# Where `manage.py backup` writes in dev, and an empty bucket for its tests and for trying a restore.
+for extra in "${BACKUP_S3_BUCKET:-openprism-backup}" openprism-scratch; do
+  garage bucket info "$extra" >/dev/null 2>&1 || garage bucket create "$extra"
+  garage bucket allow --read --write --owner "$extra" --key "$KEY_ID"
+done
 
 # Direct uploads: browsers PUT binary files to the bucket, so it needs CORS for the app's origins (idempotent).
 "${DC[@]}" exec -T api python manage.py configure_s3_cors

@@ -40,6 +40,15 @@ for k in OPENPRISM_LLM_API_KEY OPENPRISM_LLM_ENDPOINT OPENPRISM_LLM_MODEL OPENPR
   [ -n "${!k:-}" ] && put ai "${!k}" "$k"
 done
 
+# openprism-backup: only the backup job reads it (#127). Both keys or neither.
+mkdir "$dir/backup"
+if [ -n "${BACKUP_S3_ACCESS_KEY_ID:-}${BACKUP_S3_SECRET_ACCESS_KEY:-}" ]; then
+  for k in BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY; do
+    [ -n "${!k:-}" ] || { echo "::error::secret $k is empty but its other half is set"; exit 1; }
+    put backup "${!k}" "$k"
+  done
+fi
+
 # ghcr-login-secret: the images are private.
 python3 - "$dir/dockerconfig.json" <<'PY'
 import base64, json, os, sys
@@ -55,6 +64,7 @@ seal() {  # name, then the kubectl create secret arguments
 }
 seal openprism-core generic openprism-core --from-file="$dir/core"
 if [ -n "$(ls -A "$dir/ai")" ]; then seal openprism-ai generic openprism-ai --from-file="$dir/ai"; else rm -f "$out/openprism-ai.yaml"; echo "no AI defaults set: openprism-ai removed"; fi
+if [ -n "$(ls -A "$dir/backup")" ]; then seal openprism-backup generic openprism-backup --from-file="$dir/backup"; else rm -f "$out/openprism-backup.yaml"; echo "no backup key pair set: openprism-backup removed"; fi
 seal ghcr-login-secret generic ghcr-login-secret --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson="$dir/dockerconfig.json"
 
 # A re-seal must roll the pods: the chart's checksum/secrets annotation follows this value under Argo (#168).
