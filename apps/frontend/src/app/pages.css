@@ -257,3 +257,15 @@
 .account-methods dt { color: var(--text-2); }
 .account-methods dd { margin: 0; }
 .account-sub { margin: var(--sp-2) 0 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+
+/* Viewing as someone else / previewing a role: a bar above whatever page is shown, which gets the remaining height */
+.mode-frame { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.mode-body { position: relative; flex: 1 1 auto; min-height: 0; }
+.mode-body > .ed-app { height: 100%; }
+.mode-body > .op-signed-out { position: absolute; }
+.mode-bar { --icon-size: var(--icon-sm); flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); border-bottom: 1px solid var(--warning); background: var(--warning-soft); color: var(--text); font-size: var(--fs-sm); }
+.mode-bar > .op-icon { flex: none; color: var(--warning); }
+.mode-bar-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mode-bar-text .op-select { display: inline-flex; width: auto; }
+.view-as-card { display: grid; justify-items: center; gap: var(--sp-4); max-width: 420px; text-align: center; color: var(--text); }
+.view-as-card p { margin: 0; }

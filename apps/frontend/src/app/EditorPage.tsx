@@ -93,7 +93,8 @@ import {
   PanelHeader,
   SegmentedControl,
   Select,
-  useWorkspace
+  useWorkspace,
+  roleAllows
 } from '@design';
 import type { IconName, MenuEntry, SegmentOption } from '@design';
 import './editor-shell.css';
@@ -1415,7 +1416,11 @@ export default function EditorPage() {
   const [figureDropdownOpen, setFigureDropdownOpen] = useState(false);
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
   /** Whether this user may change the project (the tree endpoint says so); the AI edit bar needs it, and a real account. */
-  const [canWrite, setCanWrite] = useState(false);
+  const workspace = useWorkspace();
+  const allows = roleAllows(workspace); // a role being previewed hides what it could not do
+  const viewing = Boolean(workspace.viewing); // a superadmin looking on: the controls show, nothing can be changed
+  const [mayWrite, setCanWrite] = useState(false);
+  const canWrite = mayWrite && allows.write;
   const [aiBar, setAiBar] = useState<{ open: boolean; busy: boolean; progress: string; error: string; note: string }>(
     { open: false, busy: false, progress: '', error: '', note: '' }
   );
@@ -1425,7 +1430,8 @@ export default function EditorPage() {
   const openAiBarRef = useRef<() => boolean>(() => false);
   // Comments: every thread of the project, what the caller may do, and a selection waiting for its first comment.
   const [commentThreads, setCommentThreads] = useState<CommentThreadMeta[]>([]);
-  const [commentRights, setCommentRights] = useState({ canComment: false, canModerate: false });
+  const [grantedCommentRights, setCommentRights] = useState({ canComment: false, canModerate: false });
+  const commentRights = { canComment: grantedCommentRights.canComment && allows.comment, canModerate: grantedCommentRights.canModerate && allows.write };
   const [pendingComment, setPendingComment] = useState<PendingComment | null>(null);
   const [focusedThread, setFocusedThread] = useState<string | null>(null);
   const [commentError, setCommentError] = useState('');
@@ -1527,7 +1533,7 @@ export default function EditorPage() {
   const [collabStatus, setCollabStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [collabServer, setCollabServerState] = useState(() => getCollabServer() || (typeof window === 'undefined' ? '' : window.location.origin));
   // Others see this name on your caret: one you typed, else your account's name (guests have none of their own).
-  const { user: wsUser, guest: wsGuest, setActive: setActiveWorkspace } = useWorkspace();
+  const { user: wsUser, guest: wsGuest, setActive: setActiveWorkspace } = workspace;
   const collabUserId = wsGuest ? null : wsUser.id;
   const [collabName, setCollabName] = useState(() => loadCollabName(collabUserId) || (wsGuest ? 'Guest' : wsUser.name) || 'Guest');
   const [collabToken] = useState(() => getCollabToken());
@@ -1581,7 +1587,7 @@ export default function EditorPage() {
     fileLoadWaitersRef.current = [];
     waiters.forEach((resolve) => resolve());
   };
-  const editorLocked = () => !canWriteRef.current || fileLoadingRef.current;
+  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current;
   const applyEditorLock = () => {
     cmViewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   };
@@ -2272,6 +2278,10 @@ export default function EditorPage() {
   const saveActiveFile = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!activePath) return;
+      if (viewing) {
+        setStatus(t('You are only viewing: nothing can be changed.'));
+        return;
+      }
       if (collabActiveRef.current) {
         setIsSaving(true);
         try {
@@ -2303,7 +2313,7 @@ export default function EditorPage() {
         setIsSaving(false);
       }
     },
-    [activePath, editorValue, projectId, t]
+    [activePath, editorValue, projectId, t, viewing]
   );
 
   const writeFileCompat = useCallback(
@@ -3608,6 +3618,10 @@ export default function EditorPage() {
 
   const compile = async (): Promise<void> => {
     if (!projectId) return;
+    if (viewing) {
+      setStatus(t('You are only viewing: nothing can be changed.'));
+      return;
+    }
     if (fileLoadingRef.current) {
       // Pressed while a clicked file is still loading: the editor still holds the previous file's text, which would
       // pick the wrong document to build. Compile once the file is shown, with that render's state (#212).
@@ -5325,7 +5339,7 @@ export default function EditorPage() {
                       <button
                         className="op-btn op-btn-secondary"
                         onClick={() => setCollabEnabled((prev) => !prev)}
-                        disabled={!activePath || !isTextPath(activePath)}
+                        disabled={viewing || !activePath || !isTextPath(activePath)}
                       >
                         {collabEnabled ? t('断开') : t('连接')}
                       </button>

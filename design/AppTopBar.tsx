@@ -40,6 +40,7 @@ export function AppTopBar({ crumbs, actions }: AppTopBarProps) {
     { type: 'sep' },
     { label: t('Members'), icon: 'users', onSelect: () => navigate('/projects?section=members') },
     { label: t('Workspace settings'), icon: 'settings', onSelect: () => navigate('/projects?section=settings') },
+    ...(ws.preview && !ws.preview.role ? [{ label: t('Preview as another role…'), icon: 'eye', onSelect: () => ws.preview!.set('Viewer') } as MenuEntry] : []),
     { label: t('New workspace…'), icon: 'plus', onSelect: () => navigate('/projects?section=new-workspace') }
   ];
 
@@ -73,7 +74,7 @@ export function AppTopBar({ crumbs, actions }: AppTopBarProps) {
       : [
           { label: t('Account settings'), icon: 'user', onSelect: () => navigate('/account') } as MenuEntry,
           ...(ws.openAdmin ? [{ label: t('Admin'), icon: 'settings', onSelect: () => void ws.openAdmin!().catch(() => window.alert(t('Could not open the admin. Try again.'))) } as MenuEntry] : []),
-          { label: t('Sign out'), icon: 'log-out', onSelect: () => ws.signOut() } as MenuEntry
+          { label: ws.viewing ? t('Stop viewing') : t('Sign out'), icon: 'log-out', onSelect: () => ws.signOut() } as MenuEntry
         ]),
     { type: 'sep' },
     { type: 'label', label: `OpenPrism ${t('version')} ${__APP_VERSION__}` }

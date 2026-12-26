@@ -8,12 +8,17 @@
  *    refreshing (Web Locks), because the server rotates the refresh token on every use;
  *  - a guest invite token: set by opening an invite link, kept in sessionStorage so it only affects that tab.
  * The invite token wins while present (a tab that joined through a link acts as that guest until it leaves).
+ *  - a viewing token: a superadmin looking at the app as someone else (accounts/viewas.py on the server). It is read-only,
+ *    short-lived and cannot be renewed, is kept in sessionStorage (this tab only, so a reload keeps viewing) and wins over
+ *    everything: such a tab never touches the superadmin's own session. Starting and ending load the page afresh, so
+ *    nothing one identity had in memory is left for the other.
  *
  * A script injected into the page could still use the in-memory token while the page is open, so the app must never
  * inject untrusted HTML; but it cannot carry the session away.
  */
 const LEGACY_SESSION_KEY = 'openprism-auth-v1'; // older builds kept both tokens here; read once to migrate, then removed
 const INVITE_KEY = 'openprism-collab-token';
+const VIEW_KEY = 'openprism-view-as';
 const LANG_KEY = 'openprism-lang';
 const REFRESH_MARGIN_MS = 60_000;
 const CHANNEL = 'openprism-auth';
@@ -31,6 +36,50 @@ let refreshInFlight: Promise<boolean> | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let channel: BroadcastChannel | null = null;
 let ready: Promise<void> | null = null;
+
+type Viewing = { access: string; expires: number };
+
+function readViewing(): Viewing | null {
+  try {
+    const v = JSON.parse(window.sessionStorage.getItem(VIEW_KEY) || 'null') as Viewing | null;
+    return v?.access ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const viewing: Viewing | null = typeof window === 'undefined' ? null : readViewing(); // fixed for the life of the page
+
+/** True in a tab where a superadmin is viewing the app as someone else (read-only). */
+export function isViewing(): boolean {
+  return viewing !== null;
+}
+
+/** Make this tab view as the person `access` was issued for, and load the app afresh. */
+export function startViewing(access: string, expiresIn: number) {
+  window.sessionStorage.removeItem(INVITE_KEY);
+  window.sessionStorage.setItem(VIEW_KEY, JSON.stringify({ access, expires: Date.now() + expiresIn * 1000 }));
+  window.location.replace('/projects');
+}
+
+let leaving = false;
+
+/** Leave: this tab says so instead of quietly turning into the superadmin's own account. */
+export function endViewing(how: 'stopped' | 'expired') {
+  if (leaving) return; // the first reason counts: requests still under way fail once viewing is stopped
+  leaving = true;
+  window.sessionStorage.removeItem(VIEW_KEY);
+  window.location.replace(`/view-as?ended=${how}`);
+}
+
+/** The Stop button: end it on the server (it would run out by itself anyway), then leave. */
+export async function stopViewing() {
+  if (!viewing || leaving) return;
+  leaving = true;
+  await fetch('/api/admin/impersonate', { method: 'DELETE', headers: { Authorization: `Bearer ${viewing.access}` } }).catch(() => undefined);
+  leaving = false;
+  endViewing('stopped');
+}
 
 function notify() {
   listeners.forEach((l) => l());
@@ -80,11 +129,11 @@ export function clearSession() {
 }
 
 export function getInviteToken(): string {
-  return typeof window === 'undefined' ? '' : window.sessionStorage.getItem(INVITE_KEY) || '';
+  return typeof window === 'undefined' || viewing ? '' : window.sessionStorage.getItem(INVITE_KEY) || '';
 }
 
 export function setInviteToken(token: string) {
-  if (!token) return;
+  if (!token || viewing) return;
   window.sessionStorage.setItem(INVITE_KEY, token);
   forgetUrlTokens(); // they belong to whoever this tab was
   notify();
@@ -98,7 +147,7 @@ export function clearInviteToken() {
 
 /** The credential for this tab, as a bearer token. */
 export function currentToken(): string {
-  return getInviteToken() || getSession()?.access || '';
+  return viewing?.access || getInviteToken() || getSession()?.access || '';
 }
 
 // ─── URL tokens ───
@@ -202,6 +251,7 @@ function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
  * server rejects it, unless `quietReject` (a tab starting up without a cookie is simply signed out).
  */
 export function refreshSession(opts: { legacyRefresh?: string; quietReject?: boolean } = {}): Promise<boolean> {
+  if (viewing) return Promise.resolve(false); // never renewed, and the superadmin's cookie is not this tab's business
   if (refreshInFlight) return refreshInFlight;
   const before = session?.access;
   refreshInFlight = withRefreshLock(async () => {
@@ -238,6 +288,10 @@ export function refreshSession(opts: { legacyRefresh?: string; quietReject?: boo
  */
 export function initSession(): Promise<void> {
   if (ready) return ready;
+  if (viewing) {
+    setTimeout(() => endViewing('expired'), Math.max(0, viewing.expires - Date.now()));
+    return (ready = Promise.resolve());
+  }
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = (e: MessageEvent<AuthMessage>) => {
@@ -271,6 +325,10 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     return { ...init, headers };
   };
   const res = await fetch(input, build());
+  if (res.status === 401 && viewing) {
+    endViewing('expired'); // ran out, or was ended on the server
+    return res;
+  }
   if (res.status === 401 && !getInviteToken() && session && (await refreshSession())) {
     return fetch(input, build());
   }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deleteVersion, diffVersions, getVersionLog, listVersions, renameVersion } from '../api/client';
 import type { ProjectVersionMeta, RestoreVersionResult, VersionFileChange } from '../api/client';
-import { Badge, Button, EmptyState, FieldError, Modal } from '@design';
+import { Badge, Button, EmptyState, FieldError, Modal, roleAllows, useWorkspace } from '@design';
 import VersionCompareModal from './VersionCompareModal';
 import { parseCompileErrors } from './compileLog';
 
@@ -30,7 +30,8 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
   const { t } = useTranslation();
   const [versions, setVersions] = useState<ProjectVersionMeta[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [canWrite, setCanWrite] = useState(false);
+  const [mayWrite, setCanWrite] = useState(false);
+  const canWrite = roleAllows(useWorkspace()).write && mayWrite;
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
