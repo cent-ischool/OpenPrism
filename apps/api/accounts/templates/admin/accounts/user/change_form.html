@@ -1,0 +1,5 @@
+{% extends "admin/change_form.html" %}
+{% block object-tools-items %}
+{% if can_view_as %}<li><a href="{% url 'admin:accounts_user_view_as' original.pk %}">View as this person</a></li>{% endif %}
+{{ block.super }}
+{% endblock %}

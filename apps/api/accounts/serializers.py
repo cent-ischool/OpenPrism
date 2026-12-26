@@ -11,7 +11,7 @@ User = get_user_model()
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ('id', 'email', 'name', 'emailVerified', 'verificationRequired', 'mfaEnabled', 'isSuperuser', 'hasPassword')
+        fields = ('id', 'email', 'name', 'emailVerified', 'verificationRequired', 'mfaEnabled', 'isSuperuser', 'hasPassword', 'viewAs')
 
     emailVerified = serializers.SerializerMethodField()
     verificationRequired = serializers.SerializerMethodField()  # the app shows only the "check your email" screen
@@ -23,6 +23,14 @@ class UserSerializer(serializers.ModelSerializer):
     mfaEnabled = serializers.SerializerMethodField()
     hasPassword = serializers.SerializerMethodField()  # false: signs in through a provider or a passkey
     isSuperuser = serializers.SerializerMethodField()  # the app shows an Admin link; the admin decides for itself
+
+    viewAs = serializers.SerializerMethodField()  # set while a superadmin is viewing this account (accounts/viewas.py)
+
+    def get_viewAs(self, user):
+        session = getattr(user, 'view_as', None)
+        if session is None:
+            return None
+        return {'actor': session.actor_email, 'expiresAt': session.expires_at.isoformat().replace('+00:00', 'Z')}
 
     def get_hasPassword(self, user):
         return user.has_usable_password()
