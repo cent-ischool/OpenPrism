@@ -4,6 +4,7 @@ from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 
 from ai.i18n import t
+from common import metrics
 from jobs.models import Job
 from jobs.tasks import ACTIVE, finish
 
@@ -35,6 +36,7 @@ def import_arxiv(job_id):
     except Exception as exc:
         if not isinstance(exc, arxiv_import.ImportFailed):
             log.exception('arxiv import %s crashed', job_id)
+            metrics.job_crashed(job.type)
         return finish(job, Job.FAILED, t(lang, 'arxiv_download_failed', error=str(exc)))
     finish(job, Job.SUCCESS, '', {'projectId': str(project.id)})
 
