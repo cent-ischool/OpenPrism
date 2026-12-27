@@ -86,8 +86,10 @@ class MfaTests(TestCase):
         secret, _ = self.enrol(offset=0)  # spends self.spent; code(secret, 0) may already be the next period's (#209)
         first = self.password_login().data['ticket']
         self.assertEqual(APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': self.spent}, format='json').status_code, 400)
-        now = list(totp.yield_hotp_counters_from_time())
-        with patch.object(totp, 'yield_hotp_counters_from_time', lambda: iter([n + 1 for n in now])):  # one period later
+        # The window one period after the spent code's own period, not after now: a period may have ended since enrol.
+        current = next(totp.yield_hotp_counters_from_time()) + totp.app_settings.TOTP_TOLERANCE
+        spent_in = next(n for n in (current, current - 1) if totp.format_hotp_value(totp.hotp_value(secret, n)) == self.spent)
+        with patch.object(totp, 'yield_hotp_counters_from_time', lambda: iter([spent_in, spent_in + 1, spent_in + 2])):
             self.assertTrue(totp.validate_totp_code(secret, self.spent))  # still in time, but used
             self.assertEqual(APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': self.spent}, format='json').status_code, 400)
         ok = APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': code(secret, 1)}, format='json')
