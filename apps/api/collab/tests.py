@@ -475,6 +475,34 @@ class LiveWriteTests(CollabTestBase):
         self.assertEqual(await self.db(self.file_text), 'NEW TITLE\nbody\ntyped live\n')
         await a.disconnect()
 
+    @override_settings(COLLAB_FLUSH_DEBOUNCE_MS=60_000)   # what is typed is only in the room when the write arrives
+    async def test_a_write_with_a_base_is_refused_when_someone_typed_since(self):
+        await self.db(files.write_text, self.project, 'main.tex', 'title\nbody\n')
+        a = await self.join(self.manager())
+        await settle(a)
+        a.insert(len(str(a.text)), 'typed live\n')
+        await settle(a)
+        api = await self.db(client_for, self.user)
+
+        async def put(content, base):
+            return await sync_to_async(api.put, thread_sensitive=False)(
+                f'/api/projects/{self.pid}/file', {'path': 'main.tex', 'content': content, 'base': base}, format='json')
+        res = await put('NEW TITLE\nbody\n', 'title\nbody\n')
+        self.assertEqual((res.status_code, res.data['changed'], res.data['content']), (409, True, 'title\nbody\ntyped live\n'))
+        await settle(a)
+        self.assertEqual(str(a.text), 'title\nbody\ntyped live\n')
+        res = await put('NEW TITLE\nbody\ntyped live\n', res.data['content'])
+        self.assertEqual(res.data, {'ok': True})
+        await settle(a)
+        self.assertEqual(str(a.text), 'NEW TITLE\nbody\ntyped live\n')
+        self.assertEqual(await self.db(self.file_text), 'NEW TITLE\nbody\ntyped live\n')
+        await a.disconnect()
+
+    async def test_a_write_with_an_empty_base_only_creates(self):
+        await self.db(files.write_text, self.project, 'new.tex', 'mine', base='')
+        with self.assertRaises(files.FileChanged):
+            await self.db(files.write_text, self.project, 'new.tex', 'theirs', base='')
+
     async def test_a_lost_message_is_picked_up_at_the_next_flush(self):
         m = self.manager()
         a = await self.join(m)
