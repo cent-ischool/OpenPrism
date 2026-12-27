@@ -30,7 +30,8 @@ class MfaTests(TestCase):
 
     def enrol(self, offset=0):
         setup = self.client.post('/api/auth/mfa/totp/setup', {'password': PASSWORD}, format='json')
-        res = self.client.post('/api/auth/mfa/totp/enable', {'setup': setup.data['setup'], 'code': code(setup.data['secret'], offset)}, format='json')
+        self.spent = code(setup.data['secret'], offset)
+        res = self.client.post('/api/auth/mfa/totp/enable', {'setup': setup.data['setup'], 'code': self.spent}, format='json')
         self.assertEqual(res.status_code, 200, res.data)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
         return setup.data['secret'], res.data['recoveryCodes']
@@ -82,9 +83,13 @@ class MfaTests(TestCase):
         self.assertEqual(client.get('/api/auth/me').status_code, 200)
 
     def test_a_used_code_and_a_used_ticket_do_not_work_again(self):
-        secret, _ = self.enrol(offset=0)  # spends the code for this period
+        secret, _ = self.enrol(offset=0)  # spends self.spent; code(secret, 0) may already be the next period's (#209)
         first = self.password_login().data['ticket']
-        self.assertEqual(APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': code(secret, 0)}, format='json').status_code, 400)
+        self.assertEqual(APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': self.spent}, format='json').status_code, 400)
+        now = list(totp.yield_hotp_counters_from_time())
+        with patch.object(totp, 'yield_hotp_counters_from_time', lambda: iter([n + 1 for n in now])):  # one period later
+            self.assertTrue(totp.validate_totp_code(secret, self.spent))  # still in time, but used
+            self.assertEqual(APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': self.spent}, format='json').status_code, 400)
         ok = APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': code(secret, 1)}, format='json')
         self.assertEqual(ok.status_code, 200)
         again = APIClient().post('/api/auth/login/mfa', {'ticket': first, 'code': code(secret, -1)}, format='json')

@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import threading
 import time
 import uuid
 from unittest import mock, skipUnless
@@ -291,7 +292,7 @@ class AiApiTests(AiBase):
         files.write_text(Project.objects.get(pk=pid), 'main.tex', 'x\n')
         for path, body in (('/api/agent/run', {'editContext': {'activeFile': 'main.tex', 'cursor': {'line': 1, 'col': 1}}}),
                            ('/api/llm', {'messages': [{'role': 'user', 'content': 'hi'}]})):
-            seen = {}
+            seen, hung_up = {}, threading.Event()
 
             def never_answers(handler):
                 cancel.request(self.user.id, self.delay.call_args.args[0])
@@ -299,9 +300,11 @@ class AiApiTests(AiBase):
                 asked = time.monotonic()
                 seen['dropped'] = handler.connection.recv(1) == b''  # the worker hung up
                 seen['after'] = time.monotonic() - asked
+                hung_up.set()
 
             res = self.c.post(path, {'projectId': pid, 'prompt': 'x', 'llmConfig': self.cfg(self.fake(never_answers)), **body}, format='json').data
             self.assertEqual(res, {'ok': False, 'error': 'Cancelled.', 'cancelled': True}, path)
+            self.assertTrue(hung_up.wait(10))  # the answer may be here before that thread has noticed
             self.assertTrue(seen['dropped'])
             self.assertLess(seen['after'], 5)
             self.assertEqual(Job.objects.get(pk=self.delay.call_args.args[0]).status, 'failed')
