@@ -1,5 +1,6 @@
 """The model's text while an in-place edit runs (#130)."""
 import json
+import threading
 import time
 import uuid
 
@@ -113,7 +114,7 @@ class PartialTextTests(AiBase):
         self.assertNotIn('partialText', self.c.get(f'/api/jobs/{job.pk}').data)
 
     def test_cancelling_in_the_middle_of_a_streamed_answer_drops_it(self):
-        seen = {}
+        seen, hung_up = {}, threading.Event()
 
         def hang(n):
             seen['text'] = self.wait_for('Half an')
@@ -121,6 +122,7 @@ class PartialTextTests(AiBase):
             started = time.monotonic()
             seen['dropped'] = self.handler_closed()
             seen['after'] = time.monotonic() - started
+            hung_up.set()
 
         def reply(handler):
             handler.connection.settimeout(20)
@@ -128,6 +130,7 @@ class PartialTextTests(AiBase):
             stream_reply([{'content': 'Half an'}], pause=hang, finish=False)(handler)
 
         self.assertEqual(self.edit(reply), {'ok': False, 'error': 'Cancelled.', 'cancelled': True})
+        self.assertTrue(hung_up.wait(10))  # the answer may be here before that thread has noticed
         self.assertTrue(seen['text'] and seen['dropped'])
         self.assertLess(seen['after'], 5)
         self.assertEqual(partial.get(self.job_id), '')
