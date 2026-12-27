@@ -12,7 +12,7 @@ from projects.access import UrlTokenAuthentication, get_project
 from projects.models import Membership
 from projects.paths import InvalidPath, safe_path
 
-from . import cancel
+from . import cancel, partial
 from .compile import SUPPORTED_ENGINES
 from .models import Job
 from .tasks import ACTIVE, compile_project
@@ -69,6 +69,8 @@ def job_json(job):
         'progressLog': job.progress_log, 'error': job.error,
         'createdAt': job.created_at.isoformat(), 'updatedAt': job.updated_at.isoformat(),
     }
+    if job.status in ACTIVE and job.type == Job.AGENT:
+        out['partialText'] = partial.get(job.pk)  # what the model has written so far (in-place edits)
     if job.status not in ACTIVE and job.type == Job.COMPILE:
         r = job.result
         out['result'] = {

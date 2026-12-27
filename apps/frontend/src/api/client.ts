@@ -370,9 +370,9 @@ export function runAgent(payload: {
     /** The editor's current text, which may be newer than the saved file. */
     content?: string;
   };
-}, signal?: AbortSignal, onProgress?: (line: string) => void) {
+}, signal?: AbortSignal, onProgress?: (line: string) => void, onPartial?: (text: string) => void) {
   return runAiJob<{ ok: boolean; error?: string; reply: string; suggestion: string; patches?: { path: string; diff: string; content: string; original?: string }[] }>(
-    '/api/agent/run', payload, { signal, onProgress }
+    '/api/agent/run', payload, { signal, onProgress, onPartial }
   );
 }
 
@@ -398,14 +398,15 @@ function sleep(ms: number, signal?: AbortSignal) {
  * Start an AI job and wait for its answer without holding a request open: the endpoint answers `{jobId}` at once
  * (`async: true`) and this polls GET /api/jobs/:id, resolving to the body the endpoint used to return. A reply without
  * a jobId (a validation error) is returned as is. Aborting `signal` stops polling (and rejects with an AbortError);
- * stopping the worker is the caller's `cancelJob`.
+ * stopping the worker is the caller's `cancelJob`. `onPartial` gets the end of what the model has written so far (in-place
+ * edits only).
  */
 export async function runAiJob<T>(
   url: string,
   body: Record<string, unknown> | FormData,
-  opts: { signal?: AbortSignal; onProgress?: (line: string) => void } = {}
+  opts: { signal?: AbortSignal; onProgress?: (line: string) => void; onPartial?: (text: string) => void } = {}
 ): Promise<T> {
-  const { signal, onProgress } = opts;
+  const { signal, onProgress, onPartial } = opts;
   let first: { jobId?: string };
   if (body instanceof FormData) {
     body.set('async', 'true');
@@ -420,13 +421,14 @@ export async function runAiJob<T>(
   let reported = 0;
   for (;;) {
     await sleep(Date.now() - started > AI_POLL_SLOW_AFTER_MS ? AI_POLL_SLOW_MS : AI_POLL_FAST_MS, signal);
-    const job = await request<{ status: string; progressLog: string[]; error: string; result?: T | null }>(
+    const job = await request<{ status: string; progressLog: string[]; partialText?: string; error: string; result?: T | null }>(
       `/api/jobs/${first.jobId}`, { signal }
     );
     if (onProgress && job.progressLog.length > reported) {
       reported = job.progressLog.length;
       onProgress(job.progressLog[reported - 1]);
     }
+    if (job.partialText) onPartial?.(job.partialText);
     if (job.status === 'success' || job.status === 'failed') {
       return (job.result ?? { ok: false, error: job.error || 'AI job failed.' }) as T;
     }

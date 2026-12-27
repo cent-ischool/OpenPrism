@@ -1428,8 +1428,8 @@ export default function EditorPage() {
   const viewing = Boolean(workspace.viewing); // a superadmin looking on: the controls show, nothing can be changed
   const [mayWrite, setCanWrite] = useState(false);
   const canWrite = mayWrite && allows.write;
-  const [aiBar, setAiBar] = useState<{ open: boolean; busy: boolean; progress: string; error: string; note: string }>(
-    { open: false, busy: false, progress: '', error: '', note: '' }
+  const [aiBar, setAiBar] = useState<{ open: boolean; busy: boolean; progress: string; partial: string; error: string; note: string }>(
+    { open: false, busy: false, progress: '', partial: '', error: '', note: '' }
   );
   const aiRunRef = useRef(0);
   const aiAbortRef = useRef<AbortController | null>(null);
@@ -4258,7 +4258,7 @@ export default function EditorPage() {
     aiRunRef.current += 1; // a request still running is abandoned
     aiAbortRef.current?.abort();
     stopAiJob(true);
-    setAiBar({ open: false, busy: false, progress: '', error: '', note: '' });
+    setAiBar({ open: false, busy: false, progress: '', partial: '', error: '', note: '' });
     cmViewRef.current?.focus();
   };
 
@@ -4266,7 +4266,7 @@ export default function EditorPage() {
     aiRunRef.current += 1;
     aiAbortRef.current?.abort();
     stopAiJob(true);
-    setAiBar((bar) => ({ ...bar, busy: false, progress: '', note: t('Cancelled.') }));
+    setAiBar((bar) => ({ ...bar, busy: false, progress: '', partial: '', note: t('Cancelled.') }));
   };
 
   const runAiEdit = async (prompt: string) => {
@@ -4275,7 +4275,7 @@ export default function EditorPage() {
     const run = ++aiRunRef.current;
     const controller = new AbortController();
     aiAbortRef.current = controller;
-    setAiBar((bar) => ({ ...bar, busy: true, error: '', note: '', progress: t('Saving…') }));
+    setAiBar((bar) => ({ ...bar, busy: true, error: '', note: '', partial: '', progress: t('Saving…') }));
     try {
       // The server reads files from storage: make sure it has what is on screen (this flushes a live document too).
       await (saveActiveFileRef.current() as unknown as Promise<unknown>);
@@ -4307,6 +4307,8 @@ export default function EditorPage() {
         }
       }, controller.signal, (last) => {
         if (aiRunRef.current === run) setAiBar((bar) => (bar.busy ? { ...bar, progress: last } : bar));
+      }, (partial) => {
+        if (aiRunRef.current === run) setAiBar((bar) => (bar.busy ? { ...bar, partial } : bar));
       });
       stopAiJob(false);
       if (run !== aiRunRef.current) return; // cancelled or closed meanwhile: drop the late answer
@@ -4318,17 +4320,17 @@ export default function EditorPage() {
           proposed: patch.content,
           diff: patch.diff
         })));
-        setAiBar({ open: false, busy: false, progress: '', error: '', note: '' });
+        setAiBar({ open: false, busy: false, progress: '', partial: '', error: '', note: '' });
         showPreviewView('diff');
         setStatus(t('Review the AI proposal and apply it.'));
         view.focus();
       } else {
-        setAiBar((bar) => ({ ...bar, busy: false, progress: '', note: res.reply || t('The AI proposed no changes.') }));
+        setAiBar((bar) => ({ ...bar, busy: false, progress: '', partial: '', note: res.reply || t('The AI proposed no changes.') }));
       }
     } catch (err) {
       if (run !== aiRunRef.current) return;
       stopAiJob(false);
-      setAiBar((bar) => ({ ...bar, busy: false, progress: '', error: err instanceof Error ? err.message : String(err) }));
+      setAiBar((bar) => ({ ...bar, busy: false, progress: '', partial: '', error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -5041,6 +5043,7 @@ export default function EditorPage() {
                       onClose={closeAiBar}
                       busy={aiBar.busy}
                       progress={aiBar.progress}
+                      partial={aiBar.partial}
                       error={aiBar.error}
                       note={aiBar.note}
                       hasSelection={selectionRange[0] !== selectionRange[1]}

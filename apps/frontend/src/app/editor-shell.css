@@ -318,6 +318,10 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
 .ai-bar-icon { color: var(--accent); flex: none; }
 .ai-bar-input { flex: 1 1 12rem; min-width: 0; }
 .ai-bar-status { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-2); font-size: var(--fs-sm); }
+.ai-bar-partial {
+  margin: 0; max-height: 9rem; overflow: auto; padding: var(--sp-2); background: var(--surface-2); border-radius: var(--r-sm);
+  color: var(--text-2); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere;
+}
 
 /* Invite links (InviteLinks.tsx) in the Collaboration panel */
 .invite-links { display: grid; gap: var(--sp-2); }

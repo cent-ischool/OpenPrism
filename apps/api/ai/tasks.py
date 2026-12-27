@@ -5,7 +5,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
 
 from common import metrics
-from jobs import cancel
+from jobs import cancel, partial
 from jobs.models import Job
 from jobs.tasks import ACTIVE, finish
 from projects import storage
@@ -40,6 +40,7 @@ def run_ai_job(job_id, secrets=None):
         metrics.job_crashed(job.type)
         return finish(job, Job.FAILED, f'AI job failed: {exc}', {'body': {'ok': False, 'error': f'AI job failed: {exc}'}})
     finally:
+        partial.clear(job.pk)
         if job.params.get('imageKey'):
             storage.delete_keys([job.params['imageKey']])
     job.refresh_from_db(fields=['result'])

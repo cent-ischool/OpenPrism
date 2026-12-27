@@ -10,24 +10,48 @@ import httpx
 from django.conf import settings
 
 from .ssrf import BlockedEndpoint, assert_public_url
+from .stream import Message, StreamError
 
 DEFAULT_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
-CANCEL_CHECK_SECONDS = 0.5
+CANCEL_CHECK_SECONDS = 0.5  # also how often the text of a streamed answer is reported
 
 
 class Cancelled(Exception):
     """The user cancelled the request: stop spending tokens and drop the result."""
 
 
-async def _post_unless(cancelled, url, **kwargs):
+async def _post(client, url, answer, **kwargs):
+    """POST; with `answer` (a stream.Message), the pieces of a streamed reply go into it as they arrive."""
+    if answer is None:
+        return await client.post(url, **kwargs)
+    async with client.stream('POST', url, **kwargs) as res:
+        if res.status_code >= 400 or not _is_stream(res):
+            await res.aread()  # an error, or a provider that ignores `stream` and answers in one piece
+        else:
+            async for data in res.aiter_bytes():
+                answer.feed(data)
+            answer.end()
+        return res
+
+
+def _is_stream(res):
+    return 'text/event-stream' in res.headers.get('content-type', '')
+
+
+async def _watch(url, cancelled=None, answer=None, on_text=None, **kwargs):
     """POST, but drop the connection (so the provider can stop generating) and raise Cancelled once `cancelled()` is
-    true. It is called on the event loop, so it must be quick and must not use the database."""
+    true, and tell `on_text` what `answer` says so far whenever that has changed. Both are called on the event loop, so
+    they must be quick and must not use the database."""
+    reported = ''
     async with httpx.AsyncClient() as client:
-        call = asyncio.create_task(client.post(url, **kwargs))
+        call = asyncio.create_task(_post(client, url, answer, **kwargs))
         try:
             while not call.done():
-                if cancelled():
+                if cancelled and cancelled():
                     raise Cancelled()
+                if answer and answer.text() != reported:
+                    reported = answer.text()
+                    on_text(reported)
                 await asyncio.wait({call}, timeout=CANCEL_CHECK_SECONDS)
             return call.result()
         finally:
@@ -63,9 +87,10 @@ def resolve_config(cfg=None):
     }
 
 
-def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None):
+def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None, on_text=None):
     """POST a chat completion. Returns {'ok': True, 'message': {...}} or {'ok': False, 'error': str}. With `cancelled`
-    (a function), raises Cancelled soon after it becomes true, also in the middle of the call."""
+    (a function), raises Cancelled soon after it becomes true, also in the middle of the call. With `on_text` (a
+    function), asks for a streamed answer and calls it with all the text so far, about twice a second."""
     c = resolve_config(cfg)
     if not c['api_key']:
         return {'ok': False, 'error': 'OPENPRISM_LLM_API_KEY not set'}
@@ -84,12 +109,24 @@ def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None):
         body['reasoning_effort'] = effort
     if tools:
         body['tools'] = tools
+    kwargs = {'headers': {'Authorization': f"Bearer {c['api_key']}"}, 'timeout': settings.LLM_TIMEOUT_SECONDS,
+              'follow_redirects': False}
+    answer = Message() if on_text else None
     try:
-        kwargs = {'json': body, 'headers': {'Authorization': f"Bearer {c['api_key']}"},
-                  'timeout': settings.LLM_TIMEOUT_SECONDS, 'follow_redirects': False}
-        res = asyncio.run(_post_unless(cancelled, url, **kwargs)) if cancelled else httpx.post(url, **kwargs)
+        if on_text:
+            res = asyncio.run(_watch(url, cancelled, answer, on_text, json={**body, 'stream': True}, **kwargs))
+            if res.status_code in (400, 422) and 'stream' in res.text.lower():  # this model or provider cannot stream
+                res = asyncio.run(_watch(url, cancelled, json=body, **kwargs))
+        elif cancelled:
+            res = asyncio.run(_watch(url, cancelled, json=body, **kwargs))
+        else:
+            res = httpx.post(url, json=body, **kwargs)
     except httpx.HTTPError as exc:
         return {'ok': False, 'error': f'LLM request failed: {exc}'}
+    except StreamError as exc:
+        return {'ok': False, 'error': str(exc)}
+    if answer and res.status_code < 400 and _is_stream(res):
+        return {'ok': True, 'message': answer.message()}
     if res.status_code >= 400:
         return {'ok': False, 'error': res.text or f'Request failed with {res.status_code}'}
     if 'application/json' not in res.headers.get('content-type', ''):

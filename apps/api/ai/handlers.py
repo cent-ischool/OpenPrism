@@ -3,7 +3,7 @@ Node endpoint used to return ({ok, ...}); the task stores it as job.result."""
 import base64
 import posixpath
 
-from jobs import cancel
+from jobs import cancel, partial
 from projects import files as pfiles
 from projects import storage
 from projects.paths import InvalidPath, safe_path, sanitize_upload_path
@@ -39,7 +39,7 @@ def handle_agent(job, secrets):
     from jobs.tasks import add_progress
     return agent.run(job.params, job.project, llm_config(job, secrets), job.params.get('lang') or 'en-US',
                      progress=lambda message: add_progress(job, message),
-                     cancelled=cancel_check(job))
+                     cancelled=cancel_check(job), on_text=lambda text: partial.put(job.pk, text))
 
 
 def handle_vision(job, secrets):
