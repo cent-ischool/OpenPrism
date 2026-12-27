@@ -11,11 +11,11 @@ from common import ratelimit
 from django.conf import settings
 from projects import files
 from projects.access import get_project
-from projects.models import Membership, ProjectFile
+from projects.models import Membership
 from projects.workspaces import membership_for, require_admin
-from projects.paths import InvalidPath, safe_path
+from projects.paths import InvalidPath
 
-from . import aiprofiles, audit, bibtex, crypto, llmconfig, provider, userkeys, zotero
+from . import aiprofiles, audit, bibliography, bibtex, crypto, llmconfig, provider, userkeys, zotero
 from .models import AiProfile, CredentialEvent, ZoteroConnection
 
 
@@ -118,46 +118,7 @@ def _item_keys(raw):
     return [k for k in dict.fromkeys(keys) if k.isalnum()][:zotero.PAGE_MAX]
 
 
-BIBLATEX_RE = re.compile(r'\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bbiblatex\b[^}]*\}')
-
-
-def _bib_file(project, requested):
-    if requested:
-        path = safe_path(str(requested))
-        if not path.lower().endswith('.bib'):
-            raise zotero.ZoteroError('The bibliography file must end in .bib.')
-        return path
-    bibs = [p for p in project.files.filter(kind=ProjectFile.TEXT).values_list('path', flat=True) if p.lower().endswith('.bib')]
-    return bibs[0] if len(bibs) == 1 else 'references.bib'
-
-
 ADD_ATTEMPTS = 5
-
-
-def _with_entries(current, library, keys, got):
-    """`current` (a .bib) with the entries of `keys` that it does not have yet appended: (text, added, skipped, refused)."""
-    marked, taken = bibtex.existing(current)
-    added, skipped, refused, chunks = [], [], [], []
-    for k in keys:
-        tag = bibtex.marker(library, k)[len('% zotero: '):]
-        if tag in marked:
-            skipped.append({'zoteroKey': k, 'citeKey': marked[tag]})
-            continue
-        text, data = got.get(k) or (None, {})
-        try:
-            entry, _, cite = bibtex.parse_single_entry(text)
-            if not bibtex.KEY_RE.match(cite) or cite in taken:  # Zotero's key is unusable here: make our own
-                cite = bibtex.unique_key(bibtex.generate_key(data), taken)
-                entry = bibtex.with_key(entry, cite)
-            bibtex.parse_single_entry(entry)
-        except bibtex.BibError as exc:
-            refused.append({'zoteroKey': k, 'reason': str(exc)})
-            continue
-        taken.add(cite)
-        chunks.append(f'{bibtex.marker(library, k)}\n{entry}\n')
-        added.append({'zoteroKey': k, 'citeKey': cite})
-    sep = '' if not current or current.endswith('\n\n') else ('\n' if current.endswith('\n') else '\n\n')
-    return current + sep + '\n'.join(chunks), added, skipped, refused
 
 
 @api_view(['POST'])
@@ -171,12 +132,10 @@ def zotero_add(request, pk):
         return Response({'ok': False, 'error': 'Choose at least one reference.'})
     library = str(b.get('library') or '')
     try:
-        bib_path = _bib_file(project, b.get('bibFile'))
+        bib_path = bibliography.bib_file(project, b.get('bibFile'))
         zid, api_key = zotero.get_zotero_key(request.user)
         prefix = zotero.library_prefix(api_key, zid, library)
-        style = 'biblatex' if any(BIBLATEX_RE.search(c) for c in project.files.filter(
-            kind=ProjectFile.TEXT, path__endswith='.tex').values_list('content', flat=True)) else 'bibtex'
-        got = zotero.bibtex_for(api_key, prefix, keys, style)
+        got = zotero.bibtex_for(api_key, prefix, keys, bibliography.style(project))
         if not flush_room(project, bib_path):  # the live document may hold edits the database has not seen yet
             return Response({'ok': False, 'error': 'Timed out waiting for the collaboration server to save.'})
         try:
@@ -186,7 +145,7 @@ def zotero_add(request, pk):
     except (zotero.ZoteroError, InvalidPath) as exc:
         return Response({'ok': False, 'error': str(exc)})
     for _ in range(ADD_ATTEMPTS):
-        text, added, skipped, refused = _with_entries(current, library, keys, got)
+        text, added, skipped, refused = bibliography.with_entries(current, library, keys, got)
         try:
             if added:
                 files.write_text(project, bib_path, text, base=current)
