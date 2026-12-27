@@ -247,10 +247,26 @@ def copy_project_files(src_project, dst_project):
     ProjectFile.objects.bulk_create(new_rows)
 
 
+def storage_prefixes(project):
+    """Everything a project has in object storage. Ask before deleting the row: its jobs cascade with it, and then
+    nothing knows their ids any more (#137)."""
+    return [f'projects/{project.id}/', f'versions/{project.id}/',  # version blobs and PDFs
+            *(f'jobs/{job_id}/' for job_id in project.jobs.values_list('id', flat=True))]
+
+
 def delete_project_files(project):
-    """Remove all S3 objects for a project (call before deleting the Project row)."""
-    storage.delete_prefix(f'projects/{project.id}/')
-    storage.delete_prefix(f'versions/{project.id}/')  # version blobs and PDFs
+    """Remove all S3 objects for a project, its jobs' output included (call before deleting the Project row)."""
+    for prefix in storage_prefixes(project):
+        storage.delete_prefix(prefix)
+
+
+def delete_project(project):
+    """Delete a project for good, storage first, so a storage failure leaves a project that can be deleted again. The
+    row lock keeps out new jobs and versions meanwhile: a compile that is just ending would store one behind us."""
+    with transaction.atomic():
+        type(project).objects.select_for_update().filter(pk=project.pk).first()
+        delete_project_files(project)
+        project.delete()
 
 
 class Applied:

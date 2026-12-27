@@ -29,6 +29,15 @@ class DeleteAccountTests(ApiBase):
         with self.assertRaises(Exception):
             storage.get_bytes(key)  # the binary is gone from object storage
 
+    def test_compile_output_goes_with_the_account(self):
+        project = Project.objects.get(pk=self.new_project('Mine'))
+        job = project.jobs.create(type='compile', status='success', user=self.user)
+        storage.put_bytes(f'jobs/{job.id}/output.pdf', b'%PDF')
+        self.addCleanup(storage.delete_prefix, f'jobs/{job.id}/')
+        self.assertEqual(self.delete().data, {'ok': True})
+        for prefix in (f'projects/{project.id}/', f'versions/{project.id}/', f'jobs/{job.id}/'):
+            self.assertIsNone(storage.last_modified(prefix), prefix)
+
     def test_wrong_password_deletes_nothing(self):
         pid = self.new_project()
         self.assertEqual(self.delete(password='nope').status_code, 400)

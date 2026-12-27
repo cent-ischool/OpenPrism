@@ -127,8 +127,7 @@ def import_zip(request):
         for path, data in entries:
             pfiles.write_file(project, path, data)
     except Exception as exc:
-        pfiles.delete_project_files(project)
-        project.delete()
+        pfiles.delete_project(project)
         return fail(f'Failed to extract zip: {exc}')
     return Response({'ok': True, 'project': project_meta(project)})
 
@@ -144,8 +143,7 @@ def project_trash_delete(request, pk):
 @api_view(['DELETE'])
 def project_permanent_delete(request, pk):
     project = get_project(request, pk, write=True)
-    pfiles.delete_project_files(project)
-    project.delete()
+    pfiles.delete_project(project)
     return Response({'ok': True})
 
 

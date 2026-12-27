@@ -5,6 +5,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import uuid
 import zlib
 from datetime import timedelta
 from unittest import mock, skipUnless
@@ -200,12 +201,34 @@ class CompileTaskTests(TestCase):
             j.refresh_from_db()
         self.assertEqual((stale.status, stuck.status, fresh.status), ('failed', 'failed', 'running'))
 
+    def test_a_project_deleted_during_its_compile_leaves_nothing(self):
+        def deleted_meanwhile(*args, **kwargs):
+            files.delete_project(Project.objects.get(pk=self.project.pk))
+            return {'pdf': b'%PDF', 'log': '', 'status': 0}
+        with mock.patch('jobs.tasks.tex.compile_project', side_effect=deleted_meanwhile):
+            tasks.compile_project(str(self.job.id))
+        self.assertEqual(list(storage.list_folders(f'jobs/{self.job.id}')), [])
+
+    def test_cleanup_removes_output_without_a_job_once_it_is_old(self):
+        orphan, kept = f'jobs/{uuid.uuid4()}/', f'jobs/{self.job.id}/'
+        for folder in (orphan, kept):
+            storage.put_bytes(folder + 'output.pdf', b'x')
+            self.addCleanup(storage.delete_prefix, folder)
+        now = timezone.now()
+        tasks.delete_orphans(now - timedelta(hours=1))       # just written: its job row may be on its way
+        self.assertIsNotNone(storage.last_modified(orphan))
+        with mock.patch('jobs.tasks.storage.list_folders', return_value=[orphan, kept, 'jobs/other/']):
+            self.assertEqual(tasks.delete_orphans(now + timedelta(hours=1)), 1)
+        self.assertIsNone(storage.last_modified(orphan))
+        self.assertIsNotNone(storage.last_modified(kept))
+
     def test_cleanup_removes_old_finished_jobs_and_output(self):
         storage.put_bytes(f'jobs/{self.job.id}/output.pdf', b'x')
         Job.objects.filter(pk=self.job.pk).update(status='success', updated_at=timezone.now() - timedelta(days=3))
         running = Job.objects.create(type='compile', status='running')
         Job.objects.filter(pk=running.pk).update(updated_at=timezone.now() - timedelta(days=3))
-        self.assertEqual(tasks.cleanup_old_jobs(), 1)
+        with mock.patch('jobs.tasks.storage.list_folders', return_value=[]):  # tests share the dev stack's bucket
+            self.assertEqual(tasks.cleanup_old_jobs(), 1)
         self.assertFalse(Job.objects.filter(pk=self.job.pk).exists())
         self.assertTrue(Job.objects.filter(pk=running.pk).exists())
         with self.assertRaises(Exception):
