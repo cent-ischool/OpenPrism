@@ -21,6 +21,7 @@ from templates_app.models import Template
 
 from . import tasks as ai_tasks
 from .patches import apply_patch
+from .test_citations import ZKEY, arxiv_answers, fake_zotero
 
 TEMPLATES_DIR = str(settings.BUILTIN_TEMPLATES_DIR)
 KEY = 'sk-test-edit-tasks'
@@ -83,6 +84,8 @@ class TemplateEditTaskTests(ApiBase):
                 files.write_text(project, path, patch['content'])
             out = compile_project(project, main, 'pdflatex')
             self.assertTrue(out['pdf'], f'edited project did not build:\n{out["log"][-1500:]}')
+            return out['log'].split('This is pdfTeX')[1:]  # of each pass
+        return None
 
     # ---- add an author: different markup per template -------------------------------------------------------------------
 
@@ -160,3 +163,51 @@ class TemplateEditTaskTests(ApiBase):
                 self.assertIn('\\begin{tabular}', patches[main]['content'])
                 self.assertNotIn('\\begin{itemize}', patches[main]['content'])
                 self.check(project, main, text, fake, patches, task)
+
+    # ---- cite a paper: a bibliography entry and the citation, from Zotero or from arXiv (#131) -----------------------------
+
+    CITE_AT = {  # template: (file, bibliography, text to cite in, the citation command its users write)
+        'neurips': ('main.tex', 'references.bib', 'Introduce the problem and contributions.', '\\cite'),
+        'icml': ('main.tex', 'references.bib', 'Introduce the problem and contributions.', '\\cite'),
+        'acl': ('acl_latex.tex', 'custom.bib', 'To produce a PDF file, pdf\\LaTeX{} is strongly recommended', '\\citep'),
+        'cvpr': ('sec/1_intro.tex', 'main.bib', 'All manuscripts must be in English.', '\\cite')}
+
+    def cite(self, template, steps, key):
+        path, bib, anchor, command = self.CITE_AT[template]
+        task = 'Cite the Attention paper'
+        script = lambda main, text: [tool_call('read_file', {'path': path}, 'r'), *steps,
+                                     replace(path, anchor, f'{anchor} {command}{{{key}}}', 'z')]
+        project, main, text, fake, patches = self.start(template, script, task)
+        self.assertEqual(set(patches), {bib, path})
+        self.assertIn(f'{command}{{{key}}}', patches[path]['content'])
+        self.assertTrue(patches[bib]['content'].startswith(patches[bib]['original']))  # what was there stays as it was
+        self.assertIn(f'{{{key},', patches[bib]['content'])
+        self.assertIn(f'Bibliography files: {bib}', fake.requests[0]['body']['messages'][1]['content'])
+        self.assertIn(f'key {key}.', fake.requests[len(steps) + 1]['body']['messages'][-1]['content'])  # the model was told the key
+        passes = self.check(project, main, text, fake, patches, task)
+        if passes is not None:
+            undefined = rf"Citation [`']{key}'"
+            self.assertRegex(passes[0], undefined)  # before bibtex ran
+            self.assertNotRegex(passes[-1], undefined)
+        return fake
+
+    def test_cite_a_paper_from_zotero(self):
+        zotero = fake_zotero()
+        self.addCleanup(zotero.close)
+        with override_settings(ZOTERO_API_BASE=zotero.url):
+            self.c.put('/api/integrations/zotero', {'apiKey': ZKEY}, format='json')
+            for template in self.CITE_AT:
+                with self.subTest(template=template):
+                    fake = self.cite(template, [
+                        tool_call('zotero_search', {'query': 'Attention'}, 'a'),
+                        tool_call('add_reference', {'source': 'zotero', 'id': 'ATTN0001', 'library': '77'}, 'b')], 'vaswani_attention_2017')
+                    self.assertIn('ATTN0001', fake.requests[2]['body']['messages'][-1]['content'])
+                    self.assertNotIn(ZKEY, str(fake.requests))  # the Zotero key is not for the model
+
+    def test_cite_a_paper_from_arxiv(self):
+        with arxiv_answers():
+            for template in self.CITE_AT:
+                with self.subTest(template=template):
+                    self.cite(template, [
+                        tool_call('arxiv_search', {'query': 'Attention Is All You Need'}, 'a'),
+                        tool_call('add_reference', {'source': 'arxiv', 'id': '1706.03762v7'}, 'b')], 'vaswani2017attention')

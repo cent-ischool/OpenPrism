@@ -293,6 +293,7 @@ CELERY_TASK_ROUTES = {
     'accounts.tasks.*': {'queue': 'import'},  # outgoing mail
     'integrations.tasks.*': {'queue': 'import'},
     'backups.tasks.*': {'queue': 'import'},
+    'comments.tasks.*': {'queue': 'import'},
 }
 CELERY_BEAT_SCHEDULE = {
     'reap-stale-jobs': {'task': 'jobs.tasks.reap_stale_jobs', 'schedule': 60.0},
@@ -304,6 +305,7 @@ CELERY_BEAT_SCHEDULE = {
     'clear-expired-sessions': {'task': 'accounts.tasks.clear_expired_sessions', 'schedule': 86400.0},
     'prune-llm-usage': {'task': 'integrations.tasks.prune_llm_usage', 'schedule': 86400.0},
     'check-backups': {'task': 'backups.tasks.check_backups', 'schedule': 3600.0},
+    'comment-digests': {'task': 'comments.tasks.send_digests', 'schedule': 3600.0},
     'cleanup-pending-uploads': {'task': 'projects.tasks.cleanup_pending_uploads', 'schedule': 900.0},
 }
 

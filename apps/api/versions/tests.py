@@ -198,8 +198,7 @@ class SnapshotTests(VersionTestBase, TestCase):
         v = ProjectVersion.objects.get()
         blob_key = VersionBlob.objects.get(kind='binary').s3_key
         self.assertEqual(storage.get_bytes(blob_key), make_png())
-        files.delete_project_files(self.project)
-        self.project.delete()
+        files.delete_project(Project.objects.get(pk=self.project.pk))
         self.assertFalse(ProjectVersion.objects.filter(pk=v.pk).exists())
         self.assertFalse(VersionBlob.objects.exists())
         for key in (v.pdf_key, blob_key):

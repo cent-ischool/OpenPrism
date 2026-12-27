@@ -29,6 +29,15 @@ class DeleteAccountTests(ApiBase):
         with self.assertRaises(Exception):
             storage.get_bytes(key)  # the binary is gone from object storage
 
+    def test_compile_output_goes_with_the_account(self):
+        project = Project.objects.get(pk=self.new_project('Mine'))
+        job = project.jobs.create(type='compile', status='success', user=self.user)
+        storage.put_bytes(f'jobs/{job.id}/output.pdf', b'%PDF')
+        self.addCleanup(storage.delete_prefix, f'jobs/{job.id}/')
+        self.assertEqual(self.delete().data, {'ok': True})
+        for prefix in (f'projects/{project.id}/', f'versions/{project.id}/', f'jobs/{job.id}/'):
+            self.assertIsNone(storage.last_modified(prefix), prefix)
+
     def test_wrong_password_deletes_nothing(self):
         pid = self.new_project()
         self.assertEqual(self.delete(password='nope').status_code, 400)
@@ -51,7 +60,7 @@ class DeleteAccountTests(ApiBase):
         self.assertEqual(client_for(admin).patch(f'/api/workspaces/{ws}/members/{other.id}', {'role': 'owner'}, format='json').status_code, 403)
         self.assertEqual(self.c.patch(f'/api/workspaces/{ws}/members/{other.id}', {'role': 'owner'}, format='json').status_code, 200)
         self.assertEqual(Membership.objects.get(workspace_id=ws, user=other).role, Membership.OWNER)
-        # and owners cannot be demoted afterwards
+        # and one owner cannot demote another
         self.assertEqual(self.c.patch(f'/api/workspaces/{ws}/members/{other.id}', {'role': 'viewer'}, format='json').status_code, 403)
 
         self.assertEqual(self.delete().data, {'ok': True})

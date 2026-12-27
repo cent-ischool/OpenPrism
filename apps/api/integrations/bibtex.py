@@ -82,5 +82,42 @@ def existing(text):
     return dict(MARKER_RE.findall(text)), {k for k in KEYS_IN_FILE_RE.findall(text)}
 
 
+def _field(entry, name):
+    """A field's value without its outer braces or quotes ('' if it is not there)."""
+    m = re.search(rf'[,\s]{name}\s*=\s*([{{"])', entry, re.I)
+    if not m:
+        return ''
+    depth, start = 0, m.end()
+    for i in range(start, len(entry)):
+        ch = entry[i]
+        if depth == 0 and ch == ('}' if m.group(1) == '{' else '"'):
+            return entry[start:i]
+        depth += (ch == '{') - (ch == '}')
+    return ''
+
+
+def _same(value):
+    """For comparing titles and names: no LaTeX commands, accents, case, spaces or punctuation."""
+    return _ascii(re.sub(r'\\[A-Za-z]+', '', value))
+
+
+def find(text, data, arxiv_id=''):
+    """The cite key of the entry in `text` (a .bib) for the same work: the same arXiv number, or the same title and first
+    author (the published version of a preprint counts as the same work). None if there is none."""
+    creators = data.get('creators') or [{}]
+    surname = _same(str(creators[0].get('lastName') or creators[0].get('name') or '').split(' ')[-1])
+    title = _same(str(data.get('title') or ''))
+    number = arxiv_id and re.compile(rf'(?:arxiv[:.\s]*|arxiv\.org/(?:abs|pdf)/|eprint\s*=\s*[{{"]\s*){re.escape(arxiv_id)}(?!\d)', re.I)
+    heads = list(KEYS_IN_FILE_RE.finditer(text))
+    for head, following in zip(heads, [*heads[1:], None]):
+        entry = text[head.start():following.start() if following else len(text)]
+        entry = re.sub(r'^[ \t]*%.*', '', entry, flags=re.M)  # our comment above the next entry names that one
+        if number and number.search(entry):
+            return head.group(1)
+        if title and _same(_field(entry, 'title')) == title and surname in _same(_field(entry, 'author')):
+            return head.group(1)
+    return None
+
+
 def marker(library, item_key):
     return f'% zotero: {library}:{item_key}'

@@ -18,8 +18,8 @@ interface ZoteroPanelProps {
   projectId: string;
   /** Put `\cite{a,b}` at the caret of the open file. */
   onInsertCite: (keys: string[]) => void;
-  /** Append text to a .bib that the server could not write because someone has it open; false if it cannot be done. */
-  onAppendLive: (file: string, text: string) => Promise<boolean>;
+  /** Awaited before the server adds to the .bib: save what is typed in the editor. */
+  beforeAdd: () => Promise<void>;
   /** The server changed this file: refresh the tree and the open document. */
   onFileChanged: (file: string) => void;
 }
@@ -27,7 +27,7 @@ interface ZoteroPanelProps {
 const PAGE = 25;
 const ALL = '__all__';
 
-export default function ZoteroPanel({ projectId, onInsertCite, onAppendLive, onFileChanged }: ZoteroPanelProps) {
+export default function ZoteroPanel({ projectId, onInsertCite, beforeAdd, onFileChanged }: ZoteroPanelProps) {
   const { t } = useTranslation();
   const { state } = useAuth();
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -156,21 +156,14 @@ export default function ZoteroPanel({ projectId, onInsertCite, onAppendLive, onF
     setError('');
     setNote('');
     try {
+      await beforeAdd();
       const res = await zoteroAdd(projectId, { library, keys: chosen.map((c) => c.key) });
       if (!res.ok) {
         setError(res.error || t('Could not add the references.'));
         return null;
       }
       const file = res.file || 'references.bib';
-      if (res.text && !res.applied) {
-        const done = await onAppendLive(file, res.text);
-        if (!done) {
-          setError(t('{{file}} is being edited live. Open it in the editor and try again.', { file }));
-          return null;
-        }
-      } else if (res.applied) {
-        onFileChanged(file);
-      }
+      if (res.added?.length) onFileChanged(file);
       const refused = res.refused || [];
       const added = res.added || [];
       const skipped = res.skipped || [];

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { diffVersions, getFile, getVersionFile } from '../api/client';
-import type { ProjectVersionMeta, RestoreVersionResult, VersionFileChange } from '../api/client';
+import type { ProjectVersionMeta, VersionFileChange } from '../api/client';
 import { Badge, Button, FieldError, Modal, SegmentedControl, Select } from '@design';
 import type { SelectOption } from '@design';
 import { SplitDiffView, buildSplitDiff } from './SplitDiff';
@@ -17,7 +17,7 @@ interface VersionCompareModalProps {
   initialFrom: ProjectVersionMeta;
   /** Whether "Restore this file" is offered. */
   canWrite: boolean;
-  onRestoreFile: (version: ProjectVersionMeta, path: string) => Promise<RestoreVersionResult>;
+  onRestoreFile: (version: ProjectVersionMeta, path: string) => Promise<void>;
   /** The preview's current build (blob URL), compared when To is the current project; null if there is none. */
   currentPdf: string | null;
   onClose: () => void;
@@ -35,8 +35,8 @@ export default function VersionCompareModal({ projectId, versions, initialFrom, 
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const [view, setView] = useState<'files' | 'pdf'>('files');
-  /** "Restore this file": asking → busy → done, or blocked by someone who has it open. */
-  const [fileRestore, setFileRestore] = useState<{ path: string; busy: boolean; blocked: RestoreVersionResult | null; error: string } | null>(null);
+  /** "Restore this file": asking → busy → done, or an error. */
+  const [fileRestore, setFileRestore] = useState<{ path: string; busy: boolean; error: string } | null>(null);
 
   const options: SelectOption[] = useMemo(
     () => [{ value: CURRENT, label: t('Current project') }, ...versions.map((v) => ({ value: v.id, label: label(v) }))],
@@ -70,17 +70,13 @@ export default function VersionCompareModal({ projectId, versions, initialFrom, 
 
   const restoreFile = async () => {
     if (!fromVersion || !change) return;
-    setFileRestore({ path: change.path, busy: true, blocked: null, error: '' });
+    setFileRestore({ path: change.path, busy: true, error: '' });
     try {
-      const res = await onRestoreFile(fromVersion, change.path);
-      if (res.ok) {
-        setFileRestore(null);
-        setReload((n) => n + 1);
-      } else {
-        setFileRestore({ path: change.path, busy: false, blocked: res, error: '' });
-      }
+      await onRestoreFile(fromVersion, change.path);
+      setFileRestore(null);
+      setReload((n) => n + 1);
     } catch (err) {
-      setFileRestore({ path: change.path, busy: false, blocked: null, error: String((err as Error).message || err) });
+      setFileRestore({ path: change.path, busy: false, error: String((err as Error).message || err) });
     }
   };
   useEffect(() => {
@@ -174,15 +170,9 @@ export default function VersionCompareModal({ projectId, versions, initialFrom, 
                     <>
                       <span>{t('Replace {{path}} with its version #{{n}}?', { path: change.path, n: fromVersion.number })}</span>
                       <Button variant="secondary" size="sm" data-testid="compare-restore-file-confirm" loading={fileRestore.busy} onClick={() => void restoreFile()}>
-                        {fileRestore.blocked ? t('Try again') : t('Restore')}
+                        {t('Restore')}
                       </Button>
                       <Button variant="ghost" size="sm" disabled={fileRestore.busy} onClick={() => setFileRestore(null)}>{t('Cancel')}</Button>
-                      {fileRestore.blocked && (
-                        <div role="alert" data-testid="compare-restore-file-blocked">
-                          <FieldError message={fileRestore.blocked.error} />
-                          {fileRestore.blocked.files?.map((f) => <code key={f}>{f}</code>)}
-                        </div>
-                      )}
                       <FieldError message={fileRestore.error} />
                     </>
                   ) : (
@@ -191,7 +181,7 @@ export default function VersionCompareModal({ projectId, versions, initialFrom, 
                       size="sm"
                       icon="rotate-ccw"
                       data-testid="compare-restore-file-button"
-                      onClick={() => setFileRestore({ path: change.path, busy: false, blocked: null, error: '' })}
+                      onClick={() => setFileRestore({ path: change.path, busy: false, error: '' })}
                     >
                       {t('Restore this file')}
                     </Button>

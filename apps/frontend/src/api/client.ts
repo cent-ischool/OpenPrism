@@ -370,9 +370,9 @@ export function runAgent(payload: {
     /** The editor's current text, which may be newer than the saved file. */
     content?: string;
   };
-}, signal?: AbortSignal, onProgress?: (line: string) => void) {
+}, signal?: AbortSignal, onProgress?: (line: string) => void, onPartial?: (text: string) => void) {
   return runAiJob<{ ok: boolean; error?: string; reply: string; suggestion: string; patches?: { path: string; diff: string; content: string; original?: string }[] }>(
-    '/api/agent/run', payload, { signal, onProgress }
+    '/api/agent/run', payload, { signal, onProgress, onPartial }
   );
 }
 
@@ -398,14 +398,15 @@ function sleep(ms: number, signal?: AbortSignal) {
  * Start an AI job and wait for its answer without holding a request open: the endpoint answers `{jobId}` at once
  * (`async: true`) and this polls GET /api/jobs/:id, resolving to the body the endpoint used to return. A reply without
  * a jobId (a validation error) is returned as is. Aborting `signal` stops polling (and rejects with an AbortError);
- * stopping the worker is the caller's `cancelJob`.
+ * stopping the worker is the caller's `cancelJob`. `onPartial` gets the end of what the model has written so far (in-place
+ * edits only).
  */
 export async function runAiJob<T>(
   url: string,
   body: Record<string, unknown> | FormData,
-  opts: { signal?: AbortSignal; onProgress?: (line: string) => void } = {}
+  opts: { signal?: AbortSignal; onProgress?: (line: string) => void; onPartial?: (text: string) => void } = {}
 ): Promise<T> {
-  const { signal, onProgress } = opts;
+  const { signal, onProgress, onPartial } = opts;
   let first: { jobId?: string };
   if (body instanceof FormData) {
     body.set('async', 'true');
@@ -420,13 +421,14 @@ export async function runAiJob<T>(
   let reported = 0;
   for (;;) {
     await sleep(Date.now() - started > AI_POLL_SLOW_AFTER_MS ? AI_POLL_SLOW_MS : AI_POLL_FAST_MS, signal);
-    const job = await request<{ status: string; progressLog: string[]; error: string; result?: T | null }>(
+    const job = await request<{ status: string; progressLog: string[]; partialText?: string; error: string; result?: T | null }>(
       `/api/jobs/${first.jobId}`, { signal }
     );
     if (onProgress && job.progressLog.length > reported) {
       reported = job.progressLog.length;
       onProgress(job.progressLog[reported - 1]);
     }
+    if (job.partialText) onPartial?.(job.partialText);
     if (job.status === 'success' || job.status === 'failed') {
       return (job.result ?? { ok: false, error: job.error || 'AI job failed.' }) as T;
     }
@@ -434,7 +436,7 @@ export async function runAiJob<T>(
   }
 }
 
-/** Stop a running AI job: polling sees it failed (`cancelled`) and the worker stops before its next step. */
+/** Stop a running AI job: polling sees it failed (`cancelled`) and the worker drops the model call it is in. */
 export function cancelJob(jobId: string) {
   return request<{ ok: boolean; status: string }>(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
 }
@@ -1191,9 +1193,6 @@ export interface ZoteroAddResult {
   added?: { zoteroKey: string; citeKey: string }[];
   skipped?: { zoteroKey: string; citeKey: string }[];
   refused?: { zoteroKey: string; reason: string }[];
-  /** true when the server wrote the .bib; otherwise the editor must append `text` to the open document */
-  applied?: boolean;
-  text?: string;
 }
 
 export function zoteroStatus() {
@@ -1505,41 +1504,27 @@ export async function setVersionRetention(workspaceId: string, days: number | nu
 export interface RestoreVersionResult {
   ok: boolean;
   error?: string;
-  /** Present on a 409: files someone has open live. */
-  files?: string[];
   restored?: boolean;
   message?: string;
   versionId?: string;
   versionNumber?: number;
   changed?: { written: number; removed: number };
 }
-/**
- * Make the project's files exactly this version's (recorded as a new version). A 409 (someone has an affected file
- * open, or live edits could not be saved) comes back as a normal result with `ok: false`, not as a thrown error.
- * Leave the editor's own collaboration rooms first.
- */
-export async function restoreVersion(projectId: string, versionId: string): Promise<RestoreVersionResult> {
-  const res = await apiFetch(`${API_BASE}${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}'
-  });
-  if (res.ok || res.status === 409) return (await res.json()) as RestoreVersionResult;
-  throw new Error(await errorMessage(res));
+/** The server's answer to a restore; a refusal (whatever its status) is thrown with its message. */
+async function restoreCall(url: string, body: Record<string, string>): Promise<RestoreVersionResult> {
+  const res = await request<RestoreVersionResult>(url, { method: 'POST', body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(res.error);
+  return res;
 }
 
-/**
- * Put one file back as it was in a version; nothing else changes and no version is recorded. A 409 (someone has the
- * file open, or live edits could not be saved) comes back as a result, like `restoreVersion`.
- */
-export async function restoreVersionFile(projectId: string, versionId: string, path: string): Promise<RestoreVersionResult> {
-  const res = await apiFetch(`${API_BASE}${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore-file`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path })
-  });
-  if (res.ok || res.status === 409) return (await res.json()) as RestoreVersionResult;
-  throw new Error(await errorMessage(res));
+/** Make the project's files exactly this version's (recorded as a new version). Open live files change as they are edited. */
+export function restoreVersion(projectId: string, versionId: string) {
+  return restoreCall(`${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore`, {});
+}
+
+/** Put one file back as it was in a version; nothing else changes and no version is recorded. */
+export function restoreVersionFile(projectId: string, versionId: string, path: string) {
+  return restoreCall(`${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore-file`, { path });
 }
 
 // ─── Comments ───
@@ -1552,6 +1537,8 @@ export interface CommentMeta {
   createdAt: string;
   editedAt: string | null;
   mine: boolean;
+  /** Someone else's comment this account has not had on screen yet (always false for invite guests). */
+  unread: boolean;
 }
 
 export interface CommentThreadMeta {
@@ -1575,6 +1562,8 @@ export interface CommentThreadMeta {
 export interface CommentList {
   canComment: boolean;
   canModerate: boolean;
+  /** Who can be @mentioned, by the name to type after the @. */
+  people: string[];
   threads: CommentThreadMeta[];
 }
 
@@ -1582,6 +1571,16 @@ const commentsBase = (projectId: string) => `/api/projects/${projectId}/comments
 
 export function listComments(projectId: string) {
   return request<CommentList & { ok: boolean }>(commentsBase(projectId));
+}
+
+export function markCommentsRead(projectId: string, comments: string[]) {
+  return request<{ ok: boolean }>(`${commentsBase(projectId)}/read`, { method: 'POST', body: JSON.stringify({ comments }) });
+}
+
+/** The account's comment mail: `digest` is the daily summary. */
+export async function commentMailSettings(digest?: boolean) {
+  return request<{ ok: boolean; digest: boolean }>('/api/comments/settings',
+    digest === undefined ? {} : { method: 'PUT', body: JSON.stringify({ digest }) });
 }
 
 export async function createCommentThread(projectId: string, body: {

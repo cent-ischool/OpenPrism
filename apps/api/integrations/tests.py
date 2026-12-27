@@ -286,7 +286,6 @@ class AddToProjectTests(AddFixture):
         self.assertTrue(res['ok'], res)
         self.assertEqual(res['file'], 'references.bib')
         self.assertEqual([a['citeKey'] for a in res['added']], ['lovelace_attention_2020', 'babbage_engines_1864'])
-        self.assertTrue(res['applied'])
         text = self.bib()
         self.assertIn('% zotero: user:AAAA1111\n@article{lovelace_attention_2020,', text)
         self.assertIn(ENTRY_B, text)
@@ -358,14 +357,40 @@ class AddToProjectTests(AddFixture):
         self.c.delete('/api/integrations/zotero')
         self.assertEqual(self.add(['AAAA1111'])['error'], 'Zotero is not connected.')
 
-    def test_live_room_leaves_the_write_to_the_editor(self):
-        with mock.patch('integrations.views.live_room', return_value=True), \
-                mock.patch('integrations.views.flush_room', return_value=True) as flush:
+    def test_text_written_meanwhile_is_kept(self):
+        """The .bib changes between reading and writing it: the entries go after what is there now."""
+        files.write_text(self.project, 'references.bib', '% mine\n')
+        real, raced = files.write_text, []
+
+        def race(project, path, content, **kw):
+            if not raced:
+                raced.append(1)
+                real(project, path, '% mine\n% and theirs\n')
+            return real(project, path, content, **kw)
+        with mock.patch('integrations.views.files.write_text', side_effect=race):
             res = self.add(['AAAA1111'])
-        flush.assert_called_once()
-        self.assertFalse(res['applied'])
-        self.assertIn('@article{lovelace_attention_2020,', res['text'])
-        self.assertFalse(self.project.files.filter(path='references.bib').exists())
+        self.assertEqual([a['citeKey'] for a in res['added']], ['lovelace_attention_2020'])
+        text = files.read_text(self.project, 'references.bib')
+        self.assertTrue(text.startswith('% mine\n% and theirs\n\n% zotero: user:AAAA1111\n@article{lovelace_attention_2020,'), text)
+        self.assertEqual(text.count('@article'), 1)
+
+    def test_it_gives_up_when_the_file_never_stands_still(self):
+        with mock.patch('integrations.views.files.write_text', side_effect=files.FileChanged('x')):
+            self.assertIn('keeps changing', self.add(['AAAA1111'])['error'])
+
+    def test_an_open_editor_gets_the_entry_as_an_edit(self):
+        """The file has a live document (somebody edits it): it is edited too, so the next live save keeps the entry."""
+        from pycrdt import Doc, Text
+        from collab import store
+        from collab.models import CollabDoc
+        files.write_text(self.project, 'references.bib', '% mine\n')
+        store.load(self.project.id, 'references.bib')
+        self.assertTrue(self.add(['AAAA1111'])['ok'])
+        doc = Doc()
+        live = doc.get('content', type=Text)
+        doc.apply_update(bytes(CollabDoc.objects.get(project=self.project, path='references.bib').state))
+        self.assertIn('@article{lovelace_attention_2020,', str(live))
+        self.assertEqual(str(live), files.read_text(self.project, 'references.bib'))
 
     def test_flush_timeout_is_reported(self):
         with mock.patch('integrations.views.flush_room', return_value=False):

@@ -220,6 +220,8 @@
 .account-passkeys { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); }
 .account-passkeys li { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; justify-content: space-between; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md); }
 .account-ok { color: var(--success); }
+.account-check { display: flex; align-items: flex-start; gap: var(--sp-2); }
+.account-check input { margin-top: 0.25em; accent-color: var(--accent); }
 .account-danger { border-color: var(--danger); }
 .account-blocked { margin: 0; padding-left: var(--sp-5); color: var(--text); }
 

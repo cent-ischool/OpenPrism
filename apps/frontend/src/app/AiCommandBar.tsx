@@ -34,6 +34,8 @@ interface AiCommandBarProps {
   busy: boolean;
   /** Progress text while running. */
   progress: string;
+  /** The end of what the model has written so far, while running. */
+  partial: string;
   error: string;
   hasSelection: boolean;
   /** Shown after a request produced a proposal to review. */
@@ -41,11 +43,16 @@ interface AiCommandBarProps {
 }
 
 /** The in-place AI request bar: one line, Enter to send, Esc to close, Up/Down to recall earlier requests. */
-export default function AiCommandBar({ onSubmit, onCancel, onClose, busy, progress, error, hasSelection, note }: AiCommandBarProps) {
+export default function AiCommandBar({ onSubmit, onCancel, onClose, busy, progress, partial, error, hasSelection, note }: AiCommandBarProps) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   const [recall, setRecall] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
+  const written = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (written.current) written.current.scrollTop = written.current.scrollHeight; // follow the text as it grows
+  }, [partial]);
 
   useEffect(() => {
     if (!busy) input.current?.focus(); // a disabled input loses focus, so take it back when the request ends
@@ -111,6 +118,10 @@ export default function AiCommandBar({ onSubmit, onCancel, onClose, busy, progre
           <span className="spinner" />
           {progress || t('Working…')}
         </div>
+      )}
+      {busy && partial && (
+        // Outside the status region: a screen reader would otherwise read it from the start at every update.
+        <pre ref={written} className="ai-bar-partial" tabIndex={0} aria-label={t('What the AI has written so far')}>{partial}</pre>
       )}
       {!busy && note && <div className="ai-bar-status" role="status">{note}</div>}
       {error && <FieldError message={error} />}

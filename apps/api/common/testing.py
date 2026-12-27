@@ -5,7 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class FakeLLM:
-    """A tiny OpenAI-compatible server. `replies` are popped per request; each request is recorded."""
+    """A tiny OpenAI-compatible server. `replies` are popped per request; each request is recorded.
+    A reply is a message, (status, text) for an error, or a function given the request handler."""
 
     def __init__(self, replies, models=None):
         # `models`: list of ids served at GET .../models, or a (status, text) tuple for an error; None = 404 (no list).
@@ -33,6 +34,8 @@ class FakeLLM:
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 outer.requests.append({'path': self.path, 'auth': self.headers.get('Authorization'), 'body': body})
                 reply = outer.replies.pop(0) if outer.replies else {'content': 'default'}
+                if callable(reply):  # does what it likes with the connection
+                    return reply(self)
                 if isinstance(reply, tuple):  # (status, text) for error responses
                     self.send_response(reply[0])
                     self.end_headers()
@@ -59,6 +62,24 @@ class FakeLLM:
 def tool_call(name, args, call_id='c1'):
     return {'content': None, 'tool_calls': [{'id': call_id, 'type': 'function',
                                              'function': {'name': name, 'arguments': json.dumps(args)}}]}
+
+
+def stream_reply(events, pause=None, finish=True):
+    """A FakeLLM reply that is streamed: each event is a delta (or, with an 'error' or 'choices' key, a whole event).
+    `pause(n)` is called after the n-th event has been sent (from 1)."""
+    def reply(handler):
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        handler.end_headers()
+        for n, event in enumerate(events, 1):
+            whole = event if {'error', 'choices'} & set(event) else {'choices': [{'index': 0, 'delta': event}]}
+            handler.wfile.write(f'data: {json.dumps(whole, ensure_ascii=False)}\n\n'.encode())
+            handler.wfile.flush()
+            if pause:
+                pause(n)
+        if finish:
+            handler.wfile.write(b'data: [DONE]\n\n')
+    return reply
 
 
 class FakeZotero:

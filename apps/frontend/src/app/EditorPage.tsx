@@ -31,6 +31,7 @@ import {
   deleteThread,
   editComment,
   listComments,
+  markCommentsRead,
   replyToThread,
   setThreadResolved,
   getProjectTree,
@@ -54,7 +55,7 @@ import {
   flushCollabFile,
   setCollabServer
 } from '../api/client';
-import type { ArxivPaper, CommentThreadMeta, PdfFocus, RestoreVersionResult } from '../api/client';
+import type { ArxivPaper, CommentThreadMeta, PdfFocus } from '../api/client';
 import { ensureUrlToken, getInviteToken } from '../api/auth';
 import { useUrlToken } from '../api/useUrlToken';
 import { createTwoFilesPatch } from 'diff';
@@ -72,10 +73,12 @@ import AiCommandBar from './AiCommandBar';
 import ProjectAiSettings from './ProjectAiSettings';
 import { mainFileKey, pickInitialFile } from './mainFile';
 import InviteLinks from './InviteLinks';
-import CommentsPanel from './CommentsPanel';
+import CommentsPanel, { unreadComments } from './CommentsPanel';
 import type { PendingComment } from './CommentsPanel';
 import { contextOf, locate } from './commentAnchor';
-import { commentClicks, commentMarksField, setCommentMarks } from './commentMarks';
+import ShortcutDialog from './ShortcutDialog';
+import { DEFAULT_AI_KEY, savedShortcut, shortcutLabel } from './shortcut';
+import { commentClicks, commentGutter, commentMarksField, setCommentMarks } from './commentMarks';
 import { editorSetup, liveEditing, ownUndo } from './editorSetup';
 import {
   AppTopBar,
@@ -151,6 +154,8 @@ type CompileEngine = 'pdflatex' | 'xelatex' | 'lualatex' | 'latexmk' | 'tectonic
 /** What this browser keeps for the editor. AI keys are not here: they are stored on the server (AiKeysForm). */
 type AppSettings = {
   compileEngine: CompileEngine;
+  /** Opens the Ask AI bar (shortcut.ts). */
+  aiKey: string;
 };
 
 const DEFAULT_TASKS = (t: (key: string) => string) => [
@@ -248,7 +253,8 @@ function fileIconClass(path: string) {
 
 const SETTINGS_KEY = 'openprism-settings-v1';
 const DEFAULT_SETTINGS: AppSettings = {
-  compileEngine: 'pdflatex'
+  compileEngine: 'pdflatex',
+  aiKey: DEFAULT_AI_KEY
 };
 
 const COLLAB_NAME_KEY = 'openprism-collab-name';
@@ -266,7 +272,7 @@ function loadSettings(): AppSettings {
       VALID_ENGINES.includes(engine as CompileEngine)
         ? (engine as CompileEngine)
         : DEFAULT_SETTINGS.compileEngine;
-    return { compileEngine };
+    return { compileEngine, aiKey: savedShortcut(parsed.aiKey) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -1377,6 +1383,7 @@ export default function EditorPage() {
   useUrlToken(projectId); // blobUrl() (figures, plots) reads it; this re-renders when it is minted or renewed
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [projectName, setProjectName] = useState('');
   /** The project's workspace provider, when the user's AI requests will use it (see the AI settings notice). */
   const [workspaceProvider, setWorkspaceProvider] = useState<{ model: string } | null>(null);
@@ -1421,8 +1428,8 @@ export default function EditorPage() {
   const viewing = Boolean(workspace.viewing); // a superadmin looking on: the controls show, nothing can be changed
   const [mayWrite, setCanWrite] = useState(false);
   const canWrite = mayWrite && allows.write;
-  const [aiBar, setAiBar] = useState<{ open: boolean; busy: boolean; progress: string; error: string; note: string }>(
-    { open: false, busy: false, progress: '', error: '', note: '' }
+  const [aiBar, setAiBar] = useState<{ open: boolean; busy: boolean; progress: string; partial: string; error: string; note: string }>(
+    { open: false, busy: false, progress: '', partial: '', error: '', note: '' }
   );
   const aiRunRef = useRef(0);
   const aiAbortRef = useRef<AbortController | null>(null);
@@ -1430,11 +1437,18 @@ export default function EditorPage() {
   const openAiBarRef = useRef<() => boolean>(() => false);
   // Comments: every thread of the project, what the caller may do, and a selection waiting for its first comment.
   const [commentThreads, setCommentThreads] = useState<CommentThreadMeta[]>([]);
+  const [commentPeople, setCommentPeople] = useState<string[]>([]);
+  const [commentsLoaded, setCommentsLoaded] = useState(false);
+  const [linkTry, setLinkTry] = useState(0);
+  const linkedCommentRef = useRef(new URLSearchParams(window.location.search).get('comment')); // from a notification mail
   const [grantedCommentRights, setCommentRights] = useState({ canComment: false, canModerate: false });
   const commentRights = { canComment: grantedCommentRights.canComment && allows.comment, canModerate: grantedCommentRights.canModerate && allows.write };
   const [pendingComment, setPendingComment] = useState<PendingComment | null>(null);
   const [focusedThread, setFocusedThread] = useState<string | null>(null);
   const [commentError, setCommentError] = useState('');
+  // Whether each thread of the open file still has its text, as of the last placement. The server places threads in the
+  // saved file, which lags behind the editor, so for the open file the editor's answer wins (#138).
+  const [threadFound, setThreadFound] = useState<Record<string, boolean>>({});
   const startCommentRef = useRef<() => boolean>(() => false);
   const openThreadRef = useRef<(id: string) => void>(() => {});
   const [compileLog, setCompileLog] = useState('');
@@ -1576,6 +1590,8 @@ export default function EditorPage() {
   const collabColorRef = useRef<string>(pickCollabColor(collabName));
   const collabCompartment = useMemo(() => new Compartment(), []);
   const readOnlyCompartment = useMemo(() => new Compartment(), []);
+  const aiKeyCompartment = useMemo(() => new Compartment(), []);
+  const aiKeymap = (key: string) => Prec.highest(keymap.of([{ key, run: () => openAiBarRef.current() }]));
   const canWriteRef = useRef(false); // read when the editor view is (re)created
   // True while a clicked file is being fetched: the editor still shows the previous file, and keys typed into it
   // would be saved under the new file's name (#212).
@@ -1592,7 +1608,9 @@ export default function EditorPage() {
     cmViewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   };
 
-  const { compileEngine } = settings;
+  const { compileEngine, aiKey } = settings;
+  const aiKeyRef = useRef(aiKey);
+  aiKeyRef.current = aiKey;
 
   useEffect(() => {
     persistSettings(settings);
@@ -1787,58 +1805,40 @@ export default function EditorPage() {
     }
   };
 
-  /**
-   * Restore a version. A REST write behind an open live room is overwritten by the room's next save, so this tab leaves
-   * its own room first (the server drops idle rooms); other people's open files make the server answer 409. Afterwards
-   * the editor reloads from the server and rejoins.
-   */
-  const restoreVersionInEditor = async (version: { id: string; number: number }): Promise<RestoreVersionResult> => {
-    const wasLive = collabEnabled && collabActiveRef.current;
-    if (wasLive) {
-      await flushCollabFile(projectId, activePath).catch(() => undefined);
-      setCollabEnabled(false);
-      await new Promise((resolve) => setTimeout(resolve, 500)); // let the socket close reach the server
-    }
-    try {
-      const res = await restoreVersion(projectId, version.id);
-      if (res.ok && res.restored) {
-        if (showingVersion) setPdfUrl(showingVersion.backUrl);
-        setFiles({});
-        const items = await refreshTree(true, true); // opens the main file itself if the open one no longer exists
-        if (activePath && items.some((item) => item.path === activePath)) await openFile(activePath, true).catch(() => undefined);
-        setVersionsRefresh((n) => n + 1);
-        setStatus(t('Restored version #{{from}} as version #{{n}}', { from: version.number, n: res.versionNumber }));
-      }
-      return res;
-    } finally {
-      if (wasLive) setCollabEnabled(true);
-    }
+  /** Restore a version. An open live file gets the restored text as an edit (or closes, if the version does not have it). */
+  const restoreVersionInEditor = async (version: { id: string; number: number }): Promise<void> => {
+    const res = await restoreVersion(projectId, version.id);
+    if (!res.restored) return;
+    if (showingVersion) setPdfUrl(showingVersion.backUrl);
+    setFiles({});
+    const items = await refreshTree(true, true); // opens the main file itself if the open one no longer exists
+    if (activePath && items.some((item) => item.path === activePath)) await reloadOpenFile(activePath);
+    setVersionsRefresh((n) => n + 1);
+    setStatus(t('Restored version #{{from}} as version #{{n}}', { from: version.number, n: res.versionNumber }));
   };
 
-  /** Restore one file from a version. Only this tab's own room for that file needs leaving (see restoreVersionInEditor). */
-  const restoreFileInEditor = async (version: { id: string; number: number }, path: string): Promise<RestoreVersionResult> => {
-    const wasLive = collabEnabled && collabActiveRef.current && activePath === path;
-    if (wasLive) {
-      await flushCollabFile(projectId, activePath).catch(() => undefined);
-      setCollabEnabled(false);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    try {
-      const res = await restoreVersionFile(projectId, version.id, path);
-      if (res.ok && res.restored) {
-        setFiles((prev) => {
-          const next = { ...prev };
-          delete next[path];
-          return next;
-        });
-        await refreshTree(true, true);
-        if (activePath === path) await openFile(path, true).catch(() => undefined);
-        setStatus(t('Restored {{path}} from version #{{n}}', { path, n: version.number }));
-      }
-      return res;
-    } finally {
-      if (wasLive) setCollabEnabled(true);
-    }
+  /** Restore one file from a version. */
+  const restoreFileInEditor = async (version: { id: string; number: number }, path: string): Promise<void> => {
+    const res = await restoreVersionFile(projectId, version.id, path);
+    if (!res.restored) return;
+    await fileChangedOnServer(path);
+    setStatus(t('Restored {{path}} from version #{{n}}', { path, n: version.number }));
+  };
+
+  /** The server changed the file on screen. A live one was already updated through its shared document. */
+  const reloadOpenFile = async (path: string) => {
+    if (!collabActiveRef.current) await openFile(path, true).catch(() => undefined);
+  };
+
+  /** The server wrote `path`: forget the text kept of it, and show the new one if it is open. */
+  const fileChangedOnServer = async (path: string) => {
+    setFiles((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+    await refreshTree(true, true);
+    if (activePath === path) await reloadOpenFile(path);
   };
 
   const refreshTree = async (keepActive = true, fresh = false) => {
@@ -1999,6 +1999,7 @@ export default function EditorPage() {
         collabCompartment.of(ownUndo()),
         commentMarksField,
         commentClicks((id) => openThreadRef.current(id)),
+        commentGutter((id) => openThreadRef.current(id)),
         readOnlyCompartment.of(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
         ghostField,
         search(),
@@ -2016,9 +2017,9 @@ export default function EditorPage() {
         // the same key to "insert blank line", which is why this one is Prec.highest and handles the key itself.
         Prec.highest(keymap.of([
           { key: 'Mod-Enter', run: () => { void compileRef.current(); return true; } },
-          { key: 'Mod-k', run: () => openAiBarRef.current() },
           { key: 'Mod-Alt-m', run: () => startCommentRef.current() }
-        ]))
+        ])),
+        aiKeyCompartment.of(aiKeymap(aiKeyRef.current))
       ]
     });
 
@@ -4112,6 +4113,11 @@ export default function EditorPage() {
     aiAbortRef.current?.abort(); // leaving the editor ends the polling
   }, []);
 
+  useEffect(() => {
+    cmViewRef.current?.dispatch({ effects: aiKeyCompartment.reconfigure(aiKeymap(aiKey)) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiKey, aiKeyCompartment]);
+
   // People who cannot write (viewers, viewer links) get a read-only editor; the server drops their edits anyway.
   useEffect(() => {
     canWriteRef.current = canWrite;
@@ -4124,6 +4130,8 @@ export default function EditorPage() {
     try {
       const res = await listComments(projectId);
       setCommentThreads(res.threads);
+      setCommentPeople(res.people);
+      setCommentsLoaded(true);
       setCommentRights({ canComment: res.canComment, canModerate: res.canModerate });
       setCommentError('');
     } catch (err) {
@@ -4135,10 +4143,12 @@ export default function EditorPage() {
     void loadComments();
   }, [loadComments, activePath]);
 
-  // While the Comments tool is open, pick up other people's comments without a reload.
+  // Pick up other people's comments without a reload: often while the Comments tool is open, else for the unread count.
   useEffect(() => {
-    if (!(rightOpen && activeSidebar === 'comments')) return;
-    const timer = window.setInterval(() => void loadComments(), 15_000);
+    const open = rightOpen && activeSidebar === 'comments';
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadComments();
+    }, open ? 15_000 : 60_000);
     return () => window.clearInterval(timer);
   }, [rightOpen, activeSidebar, loadComments]);
 
@@ -4148,13 +4158,17 @@ export default function EditorPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const view = cmViewRef.current;
-      if (!view) return;
+      if (!view || fileLoadingRef.current) return; // still showing the previous file
       const text = view.state.doc.toString();
-      const marks = commentThreads
-        .filter((th) => th.path === activePath && !th.resolved)
-        .map((th) => ({ id: th.id, at: locate(text, th.quote, th.prefix, th.suffix, th.anchor?.from ?? th.hint.from) }))
-        .filter((m): m is { id: string; at: { from: number; to: number } } => m.at !== null)
-        .map((m) => ({ id: m.id, ...m.at }));
+      const placed = commentThreads
+        .filter((th) => th.path === activePath)
+        .map((th) => ({ th, at: locate(text, th.quote, th.prefix, th.suffix, th.anchor?.from ?? th.hint.from) }));
+      const found = Object.fromEntries(placed.map(({ th, at }) => [th.id, at !== null]));
+      setThreadFound((cur) => (JSON.stringify(cur) === JSON.stringify(found) ? cur : found)); // usually unchanged: no render
+      const marks = placed.flatMap(({ th, at }) => {
+        const first = th.comments[0];
+        return at && !th.resolved ? [{ id: th.id, ...at, title: first ? `${first.author}: ${first.body.slice(0, 200)}` : '' }] : [];
+      });
       view.dispatch({ effects: setCommentMarks.of(marks) });
     }, 300);
     return () => window.clearTimeout(timer);
@@ -4194,6 +4208,38 @@ export default function EditorPage() {
     setFocusedThread(thread.id);
   };
 
+  const unreadCount = unreadComments(commentThreads).length;
+
+  const commentsSeen = (ids: string[]) => {
+    void markCommentsRead(projectId, ids).then(() => {
+      const seen = new Set(ids);
+      setCommentThreads((cur) => cur.map((th) => ({ ...th, comments: th.comments.map((c) => (seen.has(c.id) ? { ...c, unread: false } : c)) })));
+    }).catch(() => {}); // still unread: the next refresh lists them again
+  };
+
+  // A link from a mail (?comment=<thread>) opens that thread, once the project's first file is on screen.
+  useEffect(() => {
+    const id = linkedCommentRef.current;
+    if (!id || !commentsLoaded || !activePath) return;
+    if (fileLoadingRef.current) { // look again soon: the end of a load does not always change anything we would render for
+      const timer = window.setTimeout(() => setLinkTry((n) => n + 1), 100);
+      return () => window.clearTimeout(timer);
+    }
+    linkedCommentRef.current = null;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('comment');
+    window.history.replaceState(window.history.state, '', url); // a reload should not jump there again
+    const thread = commentThreads.find((th) => th.id === id);
+    openRightTool('comments');
+    if (!thread) {
+      setStatus(t('That comment has been deleted.'));
+      return;
+    }
+    setFocusedThread(id);
+    if (thread.path !== activePath) void openFile(thread.path).catch((err) => setStatus(String(err)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentsLoaded, activePath, linkTry]);
+
   openAiBarRef.current = () => {
     if (!canWrite || getInviteToken() || !activePath) return false;
     setAiBar((bar) => ({ ...bar, open: true, error: '' }));
@@ -4212,7 +4258,7 @@ export default function EditorPage() {
     aiRunRef.current += 1; // a request still running is abandoned
     aiAbortRef.current?.abort();
     stopAiJob(true);
-    setAiBar({ open: false, busy: false, progress: '', error: '', note: '' });
+    setAiBar({ open: false, busy: false, progress: '', partial: '', error: '', note: '' });
     cmViewRef.current?.focus();
   };
 
@@ -4220,7 +4266,7 @@ export default function EditorPage() {
     aiRunRef.current += 1;
     aiAbortRef.current?.abort();
     stopAiJob(true);
-    setAiBar((bar) => ({ ...bar, busy: false, progress: '', note: t('Cancelled.') }));
+    setAiBar((bar) => ({ ...bar, busy: false, progress: '', partial: '', note: t('Cancelled.') }));
   };
 
   const runAiEdit = async (prompt: string) => {
@@ -4229,10 +4275,11 @@ export default function EditorPage() {
     const run = ++aiRunRef.current;
     const controller = new AbortController();
     aiAbortRef.current = controller;
-    setAiBar((bar) => ({ ...bar, busy: true, error: '', note: '', progress: t('Saving…') }));
+    setAiBar((bar) => ({ ...bar, busy: true, error: '', note: '', partial: '', progress: t('Saving…') }));
     try {
       // The server reads files from storage: make sure it has what is on screen (this flushes a live document too).
       await (saveActiveFileRef.current() as unknown as Promise<unknown>);
+      if (run !== aiRunRef.current) return; // cancelled while saving: nothing was asked yet
       const state = view.state;
       const head = state.selection.main.head;
       const line = state.doc.lineAt(head);
@@ -4260,6 +4307,8 @@ export default function EditorPage() {
         }
       }, controller.signal, (last) => {
         if (aiRunRef.current === run) setAiBar((bar) => (bar.busy ? { ...bar, progress: last } : bar));
+      }, (partial) => {
+        if (aiRunRef.current === run) setAiBar((bar) => (bar.busy ? { ...bar, partial } : bar));
       });
       stopAiJob(false);
       if (run !== aiRunRef.current) return; // cancelled or closed meanwhile: drop the late answer
@@ -4271,17 +4320,17 @@ export default function EditorPage() {
           proposed: patch.content,
           diff: patch.diff
         })));
-        setAiBar({ open: false, busy: false, progress: '', error: '', note: '' });
+        setAiBar({ open: false, busy: false, progress: '', partial: '', error: '', note: '' });
         showPreviewView('diff');
         setStatus(t('Review the AI proposal and apply it.'));
         view.focus();
       } else {
-        setAiBar((bar) => ({ ...bar, busy: false, progress: '', note: res.reply || t('The AI proposed no changes.') }));
+        setAiBar((bar) => ({ ...bar, busy: false, progress: '', partial: '', note: res.reply || t('The AI proposed no changes.') }));
       }
     } catch (err) {
       if (run !== aiRunRef.current) return;
       stopAiJob(false);
-      setAiBar((bar) => ({ ...bar, busy: false, progress: '', error: err instanceof Error ? err.message : String(err) }));
+      setAiBar((bar) => ({ ...bar, busy: false, progress: '', partial: '', error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -4567,7 +4616,8 @@ export default function EditorPage() {
     { label: t('保存'), icon: 'save', kbd: 'Ctrl S', onSelect: () => void saveActiveFile() },
     { label: t('下载 PDF'), icon: 'download', disabled: !pdfUrl, onSelect: () => downloadPdf() },
     { label: t('Share…'), icon: 'share', onSelect: () => openRightTool('collab') },
-    { label: t('Project AI settings'), icon: 'settings', onSelect: () => setSettingsOpen(true) }
+    { label: t('Project AI settings'), icon: 'settings', onSelect: () => setSettingsOpen(true) },
+    ...(canWrite && !getInviteToken() ? [{ label: t('Ask AI shortcut…'), icon: 'wand', kbd: shortcutLabel(aiKey), onSelect: () => setShortcutOpen(true) } as MenuEntry] : [])
   ];
 
   const compileMenuItems = (): MenuEntry[] => [
@@ -4969,7 +5019,7 @@ export default function EditorPage() {
                   </Button>
                 )}
                 {canWrite && !getInviteToken() && (
-                  <Button variant="ghost" size="sm" icon="wand" onClick={() => openAiBarRef.current()} aria-label={t('Ask AI')} title={`${t('Ask AI')} (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}K)`}>
+                  <Button variant="ghost" size="sm" icon="wand" onClick={() => openAiBarRef.current()} aria-label={t('Ask AI')} title={`${t('Ask AI')} (${shortcutLabel(aiKey)})`}>
                     <span className="ed-toolbar-label">{t('Ask AI')}</span>
                   </Button>
                 )}
@@ -4993,6 +5043,7 @@ export default function EditorPage() {
                       onClose={closeAiBar}
                       busy={aiBar.busy}
                       progress={aiBar.progress}
+                      partial={aiBar.partial}
                       error={aiBar.error}
                       note={aiBar.note}
                       hasSelection={selectionRange[0] !== selectionRange[1]}
@@ -5736,16 +5787,10 @@ export default function EditorPage() {
                     <ZoteroPanel
                       projectId={projectId}
                       onInsertCite={(keys) => insertAtCursor(`\\cite{${keys.join(',')}}`)}
-                      onAppendLive={async (file, text) => {
-                        const live = collabDocRef.current;
-                        if (!collabActiveRef.current || !live || file !== activePath) return false;
-                        live.doc.transact(() => live.text.insert(live.text.length, `${live.text.toString().endsWith('\n') ? '' : '\n'}\n${text}`));
-                        return true;
+                      beforeAdd={async () => {
+                        if (isDirty && !collabActiveRef.current) await saveActiveFile({ silent: true }); // or its autosave would undo the add
                       }}
-                      onFileChanged={(file) => {
-                        void refreshTree();
-                        if (file === activePath) void openFile(file);
-                      }}
+                      onFileChanged={(file) => void fileChangedOnServer(file)}
                     />
                   </div>
                 </div>
@@ -5756,15 +5801,18 @@ export default function EditorPage() {
                 <div className="ed-panel-body">
                   <div className="tools-body">
                     <CommentsPanel
-                      threads={commentThreads}
+                      threads={commentThreads.map((th) => (th.path === activePath && th.id in threadFound ? { ...th, orphaned: !threadFound[th.id] } : th))}
                       activePath={activePath}
                       canComment={commentRights.canComment}
                       canModerate={commentRights.canModerate}
+                      people={commentPeople}
+                      onSeen={viewing || getInviteToken() ? undefined : commentsSeen}
                       pending={pendingComment}
                       focusedId={focusedThread}
                       error={commentError}
                       onCreate={async (pending, body) => {
                         const thread = await createCommentThread(projectId, { ...pending, body });
+                        setThreadFound((cur) => ({ ...cur, [thread.id]: true })); // the quote was just taken from the editor
                         setCommentThreads((cur) => [...cur, thread]);
                         setPendingComment(null);
                         setFocusedThread(thread.id);
@@ -6258,10 +6306,12 @@ export default function EditorPage() {
               aria-label={tool.label}
               data-tip={tool.label}
               data-tip-pos="left"
+              aria-description={tool.id === 'comments' && unreadCount > 0 ? t('{{count}} unread', { count: unreadCount }) : undefined}
               onClick={() => toggleRightTool(tool.id)}
             >
               <Icon name={tool.icon} />
               {tool.id === 'collab' && collabPeers.length > 0 && <span className="op-rail-dot ed-rail-dot-online" aria-hidden="true" />}
+              {tool.id === 'comments' && unreadCount > 0 && <span className="op-rail-count" data-testid="comments-unread" aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span>}
             </button>
           ))}
           <div className="op-rail-spacer" />
@@ -6328,6 +6378,17 @@ export default function EditorPage() {
             { type: 'sep' },
             { label: t('删除'), icon: 'trash', danger: true, onSelect: () => void handleDeleteFile() }
           ]}
+        />
+      )}
+      {shortcutOpen && (
+        <ShortcutDialog
+          value={aiKey}
+          onClose={() => setShortcutOpen(false)}
+          onSave={(key) => {
+            setSettings((prev) => ({ ...prev, aiKey: key }));
+            setShortcutOpen(false);
+            cmViewRef.current?.focus();
+          }}
         />
       )}
       {settingsOpen && (

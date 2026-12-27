@@ -247,10 +247,26 @@ def copy_project_files(src_project, dst_project):
     ProjectFile.objects.bulk_create(new_rows)
 
 
+def storage_prefixes(project):
+    """Everything a project has in object storage. Ask before deleting the row: its jobs cascade with it, and then
+    nothing knows their ids any more (#137)."""
+    return [f'projects/{project.id}/', f'versions/{project.id}/',  # version blobs and PDFs
+            *(f'jobs/{job_id}/' for job_id in project.jobs.values_list('id', flat=True))]
+
+
 def delete_project_files(project):
-    """Remove all S3 objects for a project (call before deleting the Project row)."""
-    storage.delete_prefix(f'projects/{project.id}/')
-    storage.delete_prefix(f'versions/{project.id}/')  # version blobs and PDFs
+    """Remove all S3 objects for a project, its jobs' output included (call before deleting the Project row)."""
+    for prefix in storage_prefixes(project):
+        storage.delete_prefix(prefix)
+
+
+def delete_project(project):
+    """Delete a project for good, storage first, so a storage failure leaves a project that can be deleted again. The
+    row lock keeps out new jobs and versions meanwhile: a compile that is just ending would store one behind us."""
+    with transaction.atomic():
+        type(project).objects.select_for_update().filter(pk=project.pk).first()
+        delete_project_files(project)
+        project.delete()
 
 
 class Applied:
@@ -268,7 +284,8 @@ def apply_changes(project, writes, removals):
 
     `writes`: dicts {path, kind 'text'|'binary'|'dir', text, source_key, size, content_type}; a binary's bytes are
     copied server-side from `source_key` into a new random key. `removals`: exact paths of rows to delete. Removals run
-    first, then folders, then files, so a path can turn from file to folder and back. Binaries are staged in S3 before
+    first, then folders, then files, so a path can turn from file to folder and back. Text writes reach open live rooms
+    as edits, and the rooms of removed files close, as for any other write or delete. Binaries are staged in S3 before
     the database transaction and the replaced objects are deleted only after it commits (`transaction.on_commit`, so
     also after any outer transaction), so a failure leaves the project, and its old bytes, untouched."""
     staged = {}  # path -> new key
@@ -281,10 +298,11 @@ def apply_changes(project, writes, removals):
         with transaction.atomic():
             from collab import store
             store.lock_paths(project.id, [safe_path(p) for p in removals]
-                             + [safe_path(w['path']) for w in writes if w['kind'] == 'text'])
+                             + [safe_path(w['path']) for w in writes])
             for path in removals:
                 path = safe_path(path)
-                _drop_collab_state(project, path)
+                if project.files.filter(path=path, kind=ProjectFile.TEXT).exists():  # not for a folder: its files may stay
+                    _drop_collab_state(project, path)
                 old_keys += project.files.filter(path=path).exclude(s3_key='').values_list('s3_key', flat=True)
                 project.files.filter(path=path).delete()
             for w in sorted(writes, key=lambda w: (w['kind'] != 'dir', w['path'])):
@@ -292,6 +310,8 @@ def apply_changes(project, writes, removals):
                 existing = project.files.filter(path=path).first()
                 if existing and existing.s3_key:
                     old_keys.append(existing.s3_key)
+                if existing and existing.kind == ProjectFile.TEXT and w['kind'] != 'text':
+                    _drop_collab_state(project, path)  # no longer a text file: whoever has it open is told it is gone
                 if w['kind'] == 'dir':
                     if existing and existing.kind == ProjectFile.DIR:
                         continue

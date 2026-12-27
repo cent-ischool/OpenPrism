@@ -1,10 +1,13 @@
 import importlib.util
 import json
+import threading
+import time
 import uuid
 from unittest import mock, skipUnless
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
 
 from common.testing import FakeLLM, tool_call
 from rest_framework.response import Response
@@ -94,7 +97,9 @@ class PureTests(SimpleTestCase):
 
 
 @override_settings(LLM_ALLOW_PRIVATE_ENDPOINTS=True)
-class AiApiTests(ApiBase):
+class AiBase(ApiBase):
+    """AI jobs run inline, against a FakeLLM."""
+
     def setUp(self):
         super().setUp()
         sync = lambda job_id, secrets=None: ai_tasks.run_ai_job.run(job_id, secrets)  # run the worker task inline
@@ -110,6 +115,8 @@ class AiApiTests(ApiBase):
     def cfg(self, fake):
         return {'endpoint': fake.url, 'apiKey': KEY, 'model': 'm1'}
 
+
+class AiApiTests(AiBase):
     def assert_key_not_persisted(self):
         for job in Job.objects.all():
             blob = json.dumps([job.params, job.result, job.progress_log, job.error])
@@ -278,6 +285,60 @@ class AiApiTests(ApiBase):
         self.assertEqual(len(fake.requests), 1)  # the second model call never happened
         job = Job.objects.get(pk=job_id)
         self.assertEqual((job.status, job.error, job.result['cancelled']), ('failed', 'Cancelled.', True))
+
+    def test_cancelling_during_a_model_call_drops_the_call(self):
+        from jobs import cancel
+        pid = self.new_project()
+        files.write_text(Project.objects.get(pk=pid), 'main.tex', 'x\n')
+        for path, body in (('/api/agent/run', {'editContext': {'activeFile': 'main.tex', 'cursor': {'line': 1, 'col': 1}}}),
+                           ('/api/llm', {'messages': [{'role': 'user', 'content': 'hi'}]})):
+            seen, hung_up = {}, threading.Event()
+
+            def never_answers(handler):
+                cancel.request(self.user.id, self.delay.call_args.args[0])
+                handler.connection.settimeout(20)
+                asked = time.monotonic()
+                seen['dropped'] = handler.connection.recv(1) == b''  # the worker hung up
+                seen['after'] = time.monotonic() - asked
+                hung_up.set()
+
+            res = self.c.post(path, {'projectId': pid, 'prompt': 'x', 'llmConfig': self.cfg(self.fake(never_answers)), **body}, format='json').data
+            self.assertEqual(res, {'ok': False, 'error': 'Cancelled.', 'cancelled': True}, path)
+            self.assertTrue(hung_up.wait(10))  # the answer may be here before that thread has noticed
+            self.assertTrue(seen['dropped'])
+            self.assertLess(seen['after'], 5)
+            self.assertEqual(Job.objects.get(pk=self.delay.call_args.args[0]).status, 'failed')
+
+    def test_a_cancel_that_arrives_before_the_job_is_applied_when_it_is_created(self):
+        pid = self.new_project()
+        files.write_text(Project.objects.get(pk=pid), 'main.tex', 'x\n')
+        fake, job_id = self.fake({'content': 'should never be asked for'}), str(uuid.uuid4())
+        self.assertTrue(self.c.post(f'/api/jobs/{job_id}/cancel').data['ok'])
+        body = {'projectId': pid, 'prompt': 'x', 'llmConfig': self.cfg(fake), 'jobId': job_id, 'async': True,
+                'editContext': {'activeFile': 'main.tex', 'cursor': {'line': 1, 'col': 1}}}
+        self.assertEqual(self.c.post('/api/agent/run', body, format='json').data['jobId'], job_id)
+        job = self.c.get(f'/api/jobs/{job_id}').data
+        self.assertEqual((job['status'], job['result']['cancelled']), ('failed', True))
+        self.assertEqual(fake.requests, [])
+        from integrations.models import LlmUsage
+        self.assertFalse(LlmUsage.objects.exists())  # not counted either
+        other = client_for(make_user('o3@example.com'))  # somebody else's cancel does nothing
+        body['jobId'] = str(uuid.uuid4())
+        other.post(f"/api/jobs/{body['jobId']}/cancel")
+        self.c.post('/api/agent/run', body, format='json')
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_a_cancel_just_as_the_worker_starts_is_not_overwritten(self):
+        job = Job.objects.create(type=Job.LLM, user=self.user, params={'messages': []})
+
+        def cancel_now():  # after the worker has read the job, before it marks it running
+            self.c.post(f'/api/jobs/{job.id}/cancel')
+            return timezone.now()
+        with mock.patch('ai.tasks.timezone', mock.Mock(now=cancel_now)), \
+                mock.patch.dict(ai_tasks.HANDLERS, {'llm': mock.Mock(side_effect=AssertionError('ran'))}):
+            ai_tasks.run_ai_job(str(job.id))
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.error), ('failed', 'Cancelled.'))
 
     def test_cancel_is_for_the_owner_and_idempotent(self):
         job = Job.objects.create(type=Job.AGENT, user=self.user, status=Job.RUNNING)

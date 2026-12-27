@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AppTopBar, Button, CrumbSep, FieldError, Modal } from '@design';
-import { recentSignIns, addPasskey, linkProvider, listLinkedProviders, unlinkProvider, cancelEmailChange, listPasskeys, passkeysSupported, removePasskey, renamePasskey, changePassword, clearLocalSession, emailInfo, requestEmailChange, deleteAccount, mfaDisable, mfaEnable, mfaNewRecoveryCodes, mfaSetup, mfaStatus, myCredentialEvents } from '../api/client';
+import { recentSignIns, addPasskey, linkProvider, listLinkedProviders, unlinkProvider, cancelEmailChange, listPasskeys, passkeysSupported, removePasskey, renamePasskey, changePassword, clearLocalSession, emailInfo, requestEmailChange, deleteAccount, mfaDisable, mfaEnable, mfaNewRecoveryCodes, mfaSetup, mfaStatus, myCredentialEvents, commentMailSettings } from '../api/client';
 import type { SignIn, LinkedProvider, MfaSetup, MfaStatus, Passkey } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { MIN_PASSWORD } from './PasswordPages';
@@ -548,6 +548,37 @@ function DeleteAccountSection() {
   );
 }
 
+/** Mail about comments: only the daily summary can be turned off; a mention is somebody asking for this person. */
+function CommentMailSection() {
+  const { t } = useTranslation();
+  const [digest, setDigest] = useState<boolean | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    void commentMailSettings().then((s) => setDigest(s.digest)).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }, []);
+  const change = async (on: boolean) => {
+    setDigest(on);
+    setError('');
+    try {
+      setDigest((await commentMailSettings(on)).digest);
+    } catch (err) {
+      setDigest(!on);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  return (
+    <section className="account-section" aria-labelledby="account-comments">
+      <h2 id="account-comments">{t('Comment emails')}</h2>
+      <p>{t('You get an email when someone mentions you with @ in a comment.')}</p>
+      <label className="account-check">
+        <input type="checkbox" checked={digest ?? false} disabled={digest === null} onChange={(e) => void change(e.target.checked)} />
+        <span>{t('Also send me new comments in discussions I take part in, at most once a day')}</span>
+      </label>
+      <FieldError message={error || null} />
+    </section>
+  );
+}
+
 /** /account: the signed-in user's own settings. */
 export default function AccountPage() {
   const { t } = useTranslation();
@@ -568,6 +599,7 @@ export default function AccountPage() {
         <TwoFactorSection />
         <PasskeysSection />
         <LinkedAccountsSection />
+        <CommentMailSection />
         <section className="account-section" aria-labelledby="account-keys">
           <h2 id="account-keys">{t('Your keys')}</h2>
           <p>{t('When your Zotero key and your own AI keys were set, replaced or removed.')}</p>

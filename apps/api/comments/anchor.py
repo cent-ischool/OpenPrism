@@ -3,7 +3,9 @@
 A thread stores its quote, up to CONTEXT characters before and after it, and the offsets it had. If the text at the
 stored offsets is still the quote, nothing moved. Otherwise every occurrence of the quote is scored by how much of the
 stored context still surrounds it (ties go to the one nearest the old position). No occurrence: the thread is orphaned.
-The editor runs the same algorithm on its live document (apps/frontend/src/app/commentAnchor.ts)."""
+The editor runs the same algorithm on its live document (apps/frontend/src/app/commentAnchor.ts), and for the file it has
+open its answer wins: the saved text used here is behind the editor until the next save or live flush (#138). Reading
+comments does not flush first, because every open Comments panel reads them every 15 seconds."""
 CONTEXT = 32
 
 

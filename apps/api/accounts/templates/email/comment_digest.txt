@@ -1,0 +1,13 @@
+Hello,
+
+There {{ count|pluralize:"is,are" }} {{ count }} new comment{{ count|pluralize }} in discussions you take part in.
+{% for project in projects %}
+{{ project.name }}
+{% for c in project.comments %}
+- {{ c.author }} on "{{ c.quote }}" ({{ c.path }}):
+  {{ c.body }}
+  {{ c.link }}
+{% endfor %}{% endfor %}{% if more %}
+And {{ more }} more.
+{% endif %}
+You get this at most once a day. To turn it off, open {{ settings_link }}
