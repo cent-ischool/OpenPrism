@@ -1,0 +1,9 @@
+Hello,
+
+{{ author }} mentioned you in a comment on {{ path }} in "{{ project }}":
+
+{{ comment }}
+
+The comment is about: "{{ quote }}"
+
+Open it: {{ link }}

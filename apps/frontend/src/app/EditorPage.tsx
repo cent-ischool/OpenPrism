@@ -31,6 +31,7 @@ import {
   deleteThread,
   editComment,
   listComments,
+  markCommentsRead,
   replyToThread,
   setThreadResolved,
   getProjectTree,
@@ -72,7 +73,7 @@ import AiCommandBar from './AiCommandBar';
 import ProjectAiSettings from './ProjectAiSettings';
 import { mainFileKey, pickInitialFile } from './mainFile';
 import InviteLinks from './InviteLinks';
-import CommentsPanel from './CommentsPanel';
+import CommentsPanel, { unreadComments } from './CommentsPanel';
 import type { PendingComment } from './CommentsPanel';
 import { contextOf, locate } from './commentAnchor';
 import ShortcutDialog from './ShortcutDialog';
@@ -1436,6 +1437,10 @@ export default function EditorPage() {
   const openAiBarRef = useRef<() => boolean>(() => false);
   // Comments: every thread of the project, what the caller may do, and a selection waiting for its first comment.
   const [commentThreads, setCommentThreads] = useState<CommentThreadMeta[]>([]);
+  const [commentPeople, setCommentPeople] = useState<string[]>([]);
+  const [commentsLoaded, setCommentsLoaded] = useState(false);
+  const [linkTry, setLinkTry] = useState(0);
+  const linkedCommentRef = useRef(new URLSearchParams(window.location.search).get('comment')); // from a notification mail
   const [grantedCommentRights, setCommentRights] = useState({ canComment: false, canModerate: false });
   const commentRights = { canComment: grantedCommentRights.canComment && allows.comment, canModerate: grantedCommentRights.canModerate && allows.write };
   const [pendingComment, setPendingComment] = useState<PendingComment | null>(null);
@@ -4143,6 +4148,8 @@ export default function EditorPage() {
     try {
       const res = await listComments(projectId);
       setCommentThreads(res.threads);
+      setCommentPeople(res.people);
+      setCommentsLoaded(true);
       setCommentRights({ canComment: res.canComment, canModerate: res.canModerate });
       setCommentError('');
     } catch (err) {
@@ -4154,10 +4161,12 @@ export default function EditorPage() {
     void loadComments();
   }, [loadComments, activePath]);
 
-  // While the Comments tool is open, pick up other people's comments without a reload.
+  // Pick up other people's comments without a reload: often while the Comments tool is open, else for the unread count.
   useEffect(() => {
-    if (!(rightOpen && activeSidebar === 'comments')) return;
-    const timer = window.setInterval(() => void loadComments(), 15_000);
+    const open = rightOpen && activeSidebar === 'comments';
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadComments();
+    }, open ? 15_000 : 60_000);
     return () => window.clearInterval(timer);
   }, [rightOpen, activeSidebar, loadComments]);
 
@@ -4216,6 +4225,38 @@ export default function EditorPage() {
     view.focus();
     setFocusedThread(thread.id);
   };
+
+  const unreadCount = unreadComments(commentThreads).length;
+
+  const commentsSeen = (ids: string[]) => {
+    void markCommentsRead(projectId, ids).then(() => {
+      const seen = new Set(ids);
+      setCommentThreads((cur) => cur.map((th) => ({ ...th, comments: th.comments.map((c) => (seen.has(c.id) ? { ...c, unread: false } : c)) })));
+    }).catch(() => {}); // still unread: the next refresh lists them again
+  };
+
+  // A link from a mail (?comment=<thread>) opens that thread, once the project's first file is on screen.
+  useEffect(() => {
+    const id = linkedCommentRef.current;
+    if (!id || !commentsLoaded || !activePath) return;
+    if (fileLoadingRef.current) { // look again soon: the end of a load does not always change anything we would render for
+      const timer = window.setTimeout(() => setLinkTry((n) => n + 1), 100);
+      return () => window.clearTimeout(timer);
+    }
+    linkedCommentRef.current = null;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('comment');
+    window.history.replaceState(window.history.state, '', url); // a reload should not jump there again
+    const thread = commentThreads.find((th) => th.id === id);
+    openRightTool('comments');
+    if (!thread) {
+      setStatus(t('That comment has been deleted.'));
+      return;
+    }
+    setFocusedThread(id);
+    if (thread.path !== activePath) void openFile(thread.path).catch((err) => setStatus(String(err)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentsLoaded, activePath, linkTry]);
 
   openAiBarRef.current = () => {
     if (!canWrite || getInviteToken() || !activePath) return false;
@@ -5785,6 +5826,8 @@ export default function EditorPage() {
                       activePath={activePath}
                       canComment={commentRights.canComment}
                       canModerate={commentRights.canModerate}
+                      people={commentPeople}
+                      onSeen={viewing || getInviteToken() ? undefined : commentsSeen}
                       pending={pendingComment}
                       focusedId={focusedThread}
                       error={commentError}
@@ -6284,10 +6327,12 @@ export default function EditorPage() {
               aria-label={tool.label}
               data-tip={tool.label}
               data-tip-pos="left"
+              aria-description={tool.id === 'comments' && unreadCount > 0 ? t('{{count}} unread', { count: unreadCount }) : undefined}
               onClick={() => toggleRightTool(tool.id)}
             >
               <Icon name={tool.icon} />
               {tool.id === 'collab' && collabPeers.length > 0 && <span className="op-rail-dot ed-rail-dot-online" aria-hidden="true" />}
+              {tool.id === 'comments' && unreadCount > 0 && <span className="op-rail-count" data-testid="comments-unread" aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span>}
             </button>
           ))}
           <div className="op-rail-spacer" />
