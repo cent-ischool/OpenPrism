@@ -1191,9 +1191,6 @@ export interface ZoteroAddResult {
   added?: { zoteroKey: string; citeKey: string }[];
   skipped?: { zoteroKey: string; citeKey: string }[];
   refused?: { zoteroKey: string; reason: string }[];
-  /** true when the server wrote the .bib; otherwise the editor must append `text` to the open document */
-  applied?: boolean;
-  text?: string;
 }
 
 export function zoteroStatus() {
@@ -1505,41 +1502,27 @@ export async function setVersionRetention(workspaceId: string, days: number | nu
 export interface RestoreVersionResult {
   ok: boolean;
   error?: string;
-  /** Present on a 409: files someone has open live. */
-  files?: string[];
   restored?: boolean;
   message?: string;
   versionId?: string;
   versionNumber?: number;
   changed?: { written: number; removed: number };
 }
-/**
- * Make the project's files exactly this version's (recorded as a new version). A 409 (someone has an affected file
- * open, or live edits could not be saved) comes back as a normal result with `ok: false`, not as a thrown error.
- * Leave the editor's own collaboration rooms first.
- */
-export async function restoreVersion(projectId: string, versionId: string): Promise<RestoreVersionResult> {
-  const res = await apiFetch(`${API_BASE}${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}'
-  });
-  if (res.ok || res.status === 409) return (await res.json()) as RestoreVersionResult;
-  throw new Error(await errorMessage(res));
+/** The server's answer to a restore; a refusal (whatever its status) is thrown with its message. */
+async function restoreCall(url: string, body: Record<string, string>): Promise<RestoreVersionResult> {
+  const res = await request<RestoreVersionResult>(url, { method: 'POST', body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(res.error);
+  return res;
 }
 
-/**
- * Put one file back as it was in a version; nothing else changes and no version is recorded. A 409 (someone has the
- * file open, or live edits could not be saved) comes back as a result, like `restoreVersion`.
- */
-export async function restoreVersionFile(projectId: string, versionId: string, path: string): Promise<RestoreVersionResult> {
-  const res = await apiFetch(`${API_BASE}${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore-file`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path })
-  });
-  if (res.ok || res.status === 409) return (await res.json()) as RestoreVersionResult;
-  throw new Error(await errorMessage(res));
+/** Make the project's files exactly this version's (recorded as a new version). Open live files change as they are edited. */
+export function restoreVersion(projectId: string, versionId: string) {
+  return restoreCall(`${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore`, {});
+}
+
+/** Put one file back as it was in a version; nothing else changes and no version is recorded. */
+export function restoreVersionFile(projectId: string, versionId: string, path: string) {
+  return restoreCall(`${versionsBase(projectId)}/${encodeURIComponent(versionId)}/restore-file`, { path });
 }
 
 // ─── Comments ───

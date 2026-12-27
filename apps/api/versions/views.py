@@ -9,7 +9,7 @@ from rest_framework.exceptions import NotFound, ParseError, PermissionDenied
 from rest_framework.response import Response
 
 from collab.auth import IsUserOrGuest
-from collab.views import evict_idle_room, flush_room, live_room
+from collab.views import flush_room
 from projects import files as pfiles
 from projects import storage
 from projects.access import UrlTokenAuthentication, get_project
@@ -227,19 +227,17 @@ def _write_of(entry, blob):
 def version_restore(request, pk, version_id):
     """Make the project's files exactly this version's and record that as a new version (history is never rewritten).
 
-    Refused with 409, changing nothing, while someone is connected to a file the restore would change: a write behind a
-    live room is overwritten by its next save. The editor leaves its own rooms before calling."""
+    Files people have open are no obstacle (#134): restored text arrives in their editors as an edit, and a file the
+    version does not have closes for them like a deleted one."""
     project = get_project(request, pk, write=True)
     version = get_version(project, version_id)
     wanted = {m['path']: m for m in version.manifest}
 
-    # Bring the database up to date with live edits, and drop rooms nobody is using (they would keep their old text).
+    # What is being typed counts as the files' current text: without it the comparison could miss a file.
     text_paths = {row.path for row in project.files.filter(kind=ProjectFile.TEXT)} | {p for p, m in wanted.items() if m['kind'] == 'text'}
-    unsaved = [p for p in sorted(text_paths) if live_room(project, p) and not flush_room(project, p)]
+    unsaved = [p for p in sorted(text_paths) if not flush_room(project, p)]
     if unsaved:
         return fail('Live edits could not be saved first. Try again in a moment.', 409)
-    for path in sorted(text_paths):
-        evict_idle_room(project, path)
 
     current = current_manifest(project)
     changes = diff_manifests(wanted, current)  # old = the version, new = now: 'added' means present now only
@@ -247,10 +245,6 @@ def version_restore(request, pk, version_id):
     to_write = [c['path'] for c in changes if c['status'] in ('removed', 'modified')]
     if not changes:
         return Response({'ok': True, 'restored': False, 'message': 'The project already matches this version.'})
-    busy = [p for p in sorted({*to_remove, *to_write}) if live_room(project, p)]
-    if busy:
-        return Response({'ok': False, 'error': 'Someone has files open that this restore would change. Ask them to close '
-                         'them, then try again.', 'files': busy}, status=409)
 
     blobs = {b.sha256: b for b in VersionBlob.objects.filter(project=project, sha256__in={wanted[p]['sha256'] for p in to_write if wanted[p]['kind'] != 'dir'})}
     writes = []
@@ -280,7 +274,7 @@ def version_restore(request, pk, version_id):
 @permission_classes([IsUserOrGuest])
 def version_restore_file(request, pk, version_id):
     """Put one file back as it was in this version, leaving every other file alone. No version is recorded: the project
-    now matches no compile, and the next compile records one as usual. Live rooms are handled as in a whole restore."""
+    now matches no compile, and the next compile records one as usual. Open editors get the text as an edit, as in a whole restore."""
     project = get_project(request, pk, write=True)
     version = get_version(project, version_id)
     raw = request.data.get('path')
@@ -294,14 +288,10 @@ def version_restore_file(request, pk, version_id):
     if entry is None:
         raise NotFound('File not found in this version')
 
-    if live_room(project, path) and not flush_room(project, path):
+    if not flush_room(project, path):
         return fail('Live edits could not be saved first. Try again in a moment.', 409)
-    evict_idle_room(project, path)
     if not diff_manifests({path: entry}, {k: v for k, v in current_manifest(project).items() if k == path}):
         return Response({'ok': True, 'restored': False, 'path': path, 'message': 'The file already matches this version.'})
-    if live_room(project, path):
-        return Response({'ok': False, 'error': 'Someone has this file open. Ask them to close it, then try again.',
-                         'files': [path]}, status=409)
     blob = VersionBlob.objects.filter(project=project, sha256=entry['sha256']).first()
     if blob is None:
         return fail('This file is no longer stored, so it cannot be restored.', 409)

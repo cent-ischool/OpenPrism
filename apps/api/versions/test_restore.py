@@ -181,35 +181,11 @@ class RestoreTests(VersionApiBase):
         self.assertEqual(state(self.project), before)
         self.assertEqual(self.restore(v1, self.guest('editor')).status_code, 200)  # an editor guest may
 
-    def test_a_live_room_on_an_affected_file_blocks_everything(self):
-        v1 = self.build_v1()
-        self.drift()
-        before = state(self.project)
-        with mock.patch('versions.views.live_room', side_effect=lambda project, path: path == 'main.tex'), \
-                mock.patch('versions.views.flush_room', return_value=True), \
-                mock.patch('versions.views.evict_idle_room', return_value=False):
-            res = self.restore(v1)
-        self.assertEqual(res.status_code, 409)
-        self.assertEqual(res.data['files'], ['main.tex'])
-        self.assertIn('open', res.data['error'])
-        self.assertEqual(state(self.project), before)  # unaffected files were not touched either
-        self.assertEqual(ProjectVersion.objects.count(), 1)
-
-    def test_a_live_room_on_an_unaffected_file_does_not_block(self):
-        v1 = self.build_v1()
-        files.write_text(self.project, 'extra.tex', 'changes')  # the only difference is extra.tex
-        with mock.patch('versions.views.live_room', side_effect=lambda project, path: path == 'main.tex'), \
-                mock.patch('versions.views.flush_room', return_value=True), \
-                mock.patch('versions.views.evict_idle_room', return_value=False):
-            res = self.restore(v1)
-        self.assertEqual(res.status_code, 200)
-        self.assertNotIn('extra.tex', state(self.project))
-
     def test_live_edits_that_cannot_be_saved_block_the_restore(self):
         v1 = self.build_v1()
         self.drift()
         before = state(self.project)
-        with mock.patch('versions.views.live_room', return_value=True), mock.patch('versions.views.flush_room', return_value=False):
+        with mock.patch('versions.views.flush_room', return_value=False):
             res = self.restore(v1)
         self.assertEqual(res.status_code, 409)
         self.assertEqual(state(self.project), before)
@@ -286,20 +262,8 @@ class RestoreFileTests(VersionApiBase):
         self.assertEqual(state(self.project), before)
         self.assertEqual(self.restore_file(v1, 'main.tex', self.guest('editor')).status_code, 200)
 
-    def test_someone_with_the_file_open_blocks_it_and_other_open_files_do_not(self):
-        v1 = self.build_v1()
-        self.drift()
-        before = state(self.project)
-        with mock.patch('versions.views.live_room', side_effect=lambda project, path: path == 'main.tex'), \
-                mock.patch('versions.views.flush_room', return_value=True), \
-                mock.patch('versions.views.evict_idle_room', return_value=False):
-            res = self.restore_file(v1, 'main.tex')
-            self.assertEqual((res.status_code, res.data['files']), (409, ['main.tex']))
-            self.assertEqual(state(self.project), before)
-            self.assertEqual(self.restore_file(v1, 'sec/a.tex').status_code, 200)
 
-
-@override_settings(COLLAB_ROOM_EVICT_SECONDS=30)  # a room whose last client left lingers for a long time
+@override_settings(COLLAB_ROOM_EVICT_SECONDS=30)  # a room whose last client left stays for a long time
 class RestoreWithRealRoomsTests(CollabTestBase):
     async def setup_versions(self):
         def build():
@@ -320,37 +284,89 @@ class RestoreWithRealRoomsTests(CollabTestBase):
         return await sync_to_async(client.post, thread_sensitive=False)(
             f'/api/projects/{self.pid}/versions/{version.id}/restore', {}, format='json')
 
-    async def test_someone_connected_blocks_and_an_idle_room_does_not(self):
+    async def restore_file(self, version, path):
+        client = await self.db(client_for, self.user)
+        return await sync_to_async(client.post, thread_sensitive=False)(
+            f'/api/projects/{self.pid}/versions/{version.id}/restore-file', {'path': path}, format='json')
+
+    async def test_open_editors_on_every_replica_get_the_restored_text(self):
+        for restore in (self.restore, lambda v: self.restore_file(v, 'main.tex')):
+            v1 = await self.setup_versions()
+            alice, bob = await self.join(self.manager(), name='alice'), await self.join(self.manager(), name='bob')
+            await settle(alice, bob)
+            self.assertEqual(str(alice.text), 'the second version')
+            done = await restore(v1)
+            self.assertEqual((done.status_code, done.data['restored']), (200, True), done.content)
+            await settle(alice, bob)
+            self.assertEqual((str(alice.text), str(bob.text)), ('the first version',) * 2)
+            self.assertIsNone(alice.close)
+            alice.insert(0, 'typed after: ')  # and it stays: the next live save does not bring the old text back
+            await settle(alice, bob)
+            await asyncio.sleep(0.3)
+            self.assertEqual(await self.db(self.file_text), 'typed after: the first version')
+            await alice.disconnect()
+            await bob.disconnect()
+
+    async def test_an_idle_room_does_not_bring_the_old_text_back(self):
         v1 = await self.setup_versions()
         m = self.manager()
         alice = await self.join(m, name='alice')
         await settle(alice)
-        self.assertEqual(str(alice.text), 'the second version')
-
-        blocked = await self.restore(v1)
-        self.assertEqual(blocked.status_code, 409, blocked.content)
-        self.assertEqual(blocked.data['files'], ['main.tex'])
-        self.assertEqual(await self.db(self.file_text), 'the second version')
-
         await alice.disconnect()
         await asyncio.sleep(0.3)
-        done = await self.restore(v1)  # the idle room (still lingering for 30 s) is evicted first
-        self.assertEqual(done.status_code, 200, done.content)
-        self.assertEqual(await self.db(self.file_text), 'the first version')
-
-        bob = await self.join(m, name='bob')  # a late joiner must see the restored text, not the evicted room's old one
+        self.assertEqual((await self.restore(v1)).status_code, 200)  # the room is still there, with nobody in it
+        bob = await self.join(m, name='bob')
         await settle(bob)
         self.assertEqual(str(bob.text), 'the first version')
         await bob.disconnect()
 
-    async def test_unsaved_live_edits_are_flushed_before_the_comparison(self):
+    async def test_unsaved_live_edits_count_as_the_current_text(self):
         v1 = await self.setup_versions()
-        m = self.manager()
-        alice = await self.join(m, name='alice')
+        await self.db(files.write_text, self.project, 'main.tex', 'the first version')
+        alice = await self.join(self.manager(), name='alice')
         await settle(alice)
-        alice.text.insert(0, '>> ')  # live text now differs from the database until a flush
+        with override_settings(COLLAB_FLUSH_DEBOUNCE_MS=60_000):
+            alice.insert(0, '>> ')  # only the live document differs from the version
+            await settle(alice)
+            done = await self.restore(v1)
+        self.assertEqual((done.status_code, done.data['restored']), (200, True), done.content)
         await settle(alice)
-        blocked = await self.restore(v1)
-        self.assertEqual(blocked.status_code, 409)
-        self.assertEqual(await self.db(self.file_text), '>> the second version')  # flushed, and left alone
+        self.assertEqual(str(alice.text), 'the first version')
         await alice.disconnect()
+
+    async def test_a_removed_file_closes_and_a_folder_row_does_not_close_its_files(self):
+        v1 = await self.setup_versions()
+        await self.db(files.write_text, self.project, 'extra.tex', 'not in v1')
+        m = self.manager()
+        alice, bob = await self.join(m, name='alice', path='extra.tex'), await self.join(m, name='bob')
+        await settle(alice, bob)
+        self.assertEqual((await self.restore(v1)).status_code, 200)
+        await settle(alice, bob)
+        self.assertEqual(alice.close, (4404, 'File deleted'))
+        await asyncio.sleep(0.3)
+        self.assertEqual(await self.db(lambda: list(self.project.files.values_list('path', flat=True))), ['main.tex'])
+        self.assertIsNone(bob.close)
+        await bob.disconnect()
+
+        def with_folder_row():
+            files.write_text(self.project, 'sec/a.tex', 'section')
+            self.project.files.create(path='sec', kind='dir')
+        await self.db(with_folder_row)
+        carol = await self.join(m, name='carol', path='sec/a.tex')
+        await settle(carol)
+        await self.db(files.apply_changes, self.project, [], ['sec'])
+        await settle(carol)
+        self.assertIsNone(carol.close)
+        await carol.disconnect()
+
+    async def test_a_binary_file_open_in_the_app_is_replaced(self):
+        """Binary files have no live document, so there is nothing to block or tell."""
+        def build():
+            files.write_binary(self.project, 'fig.png', b'one')
+        await self.db(build)
+        v1 = await self.setup_versions()
+        await self.db(files.write_binary, self.project, 'fig.png', b'two!')
+        self.assertEqual((await self.restore(v1)).status_code, 200)
+        from projects import storage
+        row = await self.db(lambda: self.project.files.get(path='fig.png'))
+        self.assertEqual(await self.db(lambda: storage.get_bytes(row.s3_key)), b'one')

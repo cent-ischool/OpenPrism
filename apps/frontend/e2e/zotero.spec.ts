@@ -66,3 +66,51 @@ test('connect Zotero, search, insert a citation, compile, disconnect', async ({ 
   const status = await (await page.request.get('/api/integrations/zotero', { headers: auth })).json();
   expect(status.connected).toBe(false);
 });
+
+test('adding to the bibliography that is open keeps what was just typed, also when it is live', async ({ page, browser }) => {
+  const session = await newAccount('zotero');
+  const id = await newProject(session, 'Zotero paper', { 'main.tex': MAIN, 'references.bib': '% mine\n' });
+  const auth = { authorization: `Bearer ${session.access}` };
+  const bib = async () => (await (await page.request.get(`/api/projects/${id}/file?path=references.bib`, { headers: auth })).json()).content as string;
+  await page.request.put('/api/integrations/zotero', { headers: auth, data: { apiKey: 'abcd-secret-1234' } });
+  await signIn(page, session);
+  await page.goto(`/editor/${id}`);
+  await page.locator('.tree-label', { hasText: 'references.bib' }).first().click();
+  const text = page.locator('.cm-content');
+  await expect(text).toContainText('% mine');
+  await page.getByRole('button', { name: 'Zotero', exact: true }).click();
+  const add = async (title: string) => {
+    const row = page.getByTestId('zotero-results').locator('.tool-item', { hasText: title });
+    await row.locator('input[type=checkbox]').check();
+    await text.click();
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.type(`% before ${title}\n`);
+    await page.getByRole('button', { name: 'Add to bibliography' }).click(); // before the autosave
+    await expect(page.getByRole('status').filter({ hasText: '1 added to references.bib' })).toBeVisible();
+    await row.locator('input[type=checkbox]').uncheck();
+  };
+  await add('Attention Is All You Need');
+  await expect(text).toContainText('vaswani_attention_2017');
+  await page.waitForTimeout(1500); // an autosave must not take the entry away again
+  expect(await bib()).toMatch(/% before Attention[\s\S]*% mine[\s\S]*vaswani_attention_2017/);
+
+  // Someone else has it open live and is typing: they get the entry, and their words stay.
+  const { token } = await (await page.request.post(`/api/projects/${id}/collab/invite`, { headers: auth, data: { role: 'editor' } })).json();
+  const context = await browser.newContext();
+  const guest = await context.newPage();
+  await guest.goto(`/collab?token=${encodeURIComponent(token)}`);
+  await guest.locator('.tree-label', { hasText: 'references.bib' }).first().click();
+  const theirs = guest.locator('.cm-content');
+  await expect(theirs).toContainText('vaswani_attention_2017');
+  await theirs.click();
+  await guest.keyboard.press('Control+Home');
+  await guest.keyboard.type('% from the guest\n');
+  const row = page.getByTestId('zotero-results').locator('.tool-item', { hasText: 'LoRA' });
+  await row.locator('input[type=checkbox]').check();
+  await page.getByRole('button', { name: 'Add to bibliography' }).click();
+  await expect(theirs).toContainText('hu_lora_2021');
+  await expect(theirs).toContainText('% from the guest');
+  await guest.waitForTimeout(1500); // their next live save keeps the entry
+  expect(await bib()).toMatch(/% from the guest[\s\S]*vaswani_attention_2017[\s\S]*hu_lora_2021/);
+  await context.close();
+});

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deleteVersion, diffVersions, getVersionLog, listVersions, renameVersion } from '../api/client';
-import type { ProjectVersionMeta, RestoreVersionResult, VersionFileChange } from '../api/client';
+import type { ProjectVersionMeta, VersionFileChange } from '../api/client';
 import { Badge, Button, EmptyState, FieldError, Modal, roleAllows, useWorkspace } from '@design';
 import VersionCompareModal from './VersionCompareModal';
 import { parseCompileErrors } from './compileLog';
@@ -17,9 +17,9 @@ interface VersionsPanelProps {
   /** A version was deleted: the preview must not keep showing its PDF. */
   onDeleted: (versionId: string) => void;
   /** Make the project's files this version's. The editor leaves its live rooms first and reloads afterwards. */
-  onRestore: (version: ProjectVersionMeta) => Promise<RestoreVersionResult>;
+  onRestore: (version: ProjectVersionMeta) => Promise<void>;
   /** Put one file back from a version (the Compare dialog's "Restore this file"). */
-  onRestoreFile: (version: ProjectVersionMeta, path: string) => Promise<RestoreVersionResult>;
+  onRestoreFile: (version: ProjectVersionMeta, path: string) => Promise<void>;
   /** The preview's current build (blob URL) for the PDF comparison, or null. */
   currentPdf: string | null;
 }
@@ -39,7 +39,7 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [comparing, setComparing] = useState(false);
-  const [restore, setRestore] = useState<{ changes: VersionFileChange[] | null; blocked: RestoreVersionResult | null; error: string; busy: boolean } | null>(null);
+  const [restore, setRestore] = useState<{ changes: VersionFileChange[] | null; error: string; busy: boolean } | null>(null);
   const [logView, setLogView] = useState<{ number: number; log: string | null; error: string } | null>(null);
   const seq = useRef(0);
 
@@ -101,7 +101,7 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
 
   const openRestore = async () => {
     if (!selected) return;
-    setRestore({ changes: null, blocked: null, error: '', busy: false });
+    setRestore({ changes: null, error: '', busy: false });
     try {
       const res = await diffVersions(projectId, selected.id); // this version against the project as it is now
       setRestore((prev) => prev && { ...prev, changes: res.files });
@@ -112,15 +112,11 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
 
   const confirmRestore = async () => {
     if (!selected) return;
-    setRestore((prev) => prev && { ...prev, busy: true, blocked: null, error: '' });
+    setRestore((prev) => prev && { ...prev, busy: true, error: '' });
     try {
-      const res = await onRestore(selected);
-      if (res.ok) {
-        setRestore(null);
-        void load();
-      } else {
-        setRestore((prev) => prev && { ...prev, busy: false, blocked: res });
-      }
+      await onRestore(selected);
+      setRestore(null);
+      void load();
     } catch (err) {
       setRestore((prev) => prev && { ...prev, busy: false, error: String((err as Error).message || err) });
     }
@@ -337,7 +333,7 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
                 loading={restore.busy}
                 disabled={restore.changes === null || restore.changes.length === 0}
               >
-                {restore.blocked ? t('Try again') : t('Restore')}
+                {t('Restore')}
               </Button>
             </>
           }
@@ -361,16 +357,8 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
                     return <li key={status}>{text}</li>;
                   })}
                 </ul>
-                <p className="muted">{t('The restore is saved as a new version, so nothing is lost and you can restore again.')}</p>
+                <p className="muted">{t('The restore is saved as a new version, and everyone who has these files open sees them change. Edits made since the last compile are not in any version: compile first to keep them.')}</p>
               </>
-            )}
-            {restore.blocked && (
-              <div className="version-restore-blocked" role="alert" data-testid="version-restore-blocked">
-                <FieldError message={restore.blocked.error} />
-                {restore.blocked.files && restore.blocked.files.length > 0 && (
-                  <ul>{restore.blocked.files.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
-                )}
-              </div>
             )}
             <FieldError message={restore.error} />
           </div>
