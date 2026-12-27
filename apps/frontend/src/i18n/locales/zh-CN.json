@@ -1126,5 +1126,14 @@
   "Preview as another role…": "以其他角色预览…",
   "Sign-in methods, keys and account changes are not shown while you view this account.": "查看此账户时，不显示登录方式、密钥和账户更改。",
   "You are viewing this account as an administrator: nothing can be changed.": "您正以管理员身份查看此账户：无法进行任何更改。",
-  "This is not shown while you view an account as an administrator.": "以管理员身份查看账户时不显示此内容。"
+  "This is not shown while you view an account as an administrator.": "以管理员身份查看账户时不显示此内容。",
+  "Ask AI shortcut…": "询问 AI 快捷键…",
+  "Ask AI shortcut": "询问 AI 快捷键",
+  "The key that opens Ask AI while you are in the editor. It applies to this browser.": "在编辑器中打开“询问 AI”的按键，仅对此浏览器生效。",
+  "Press the new shortcut": "按下新的快捷键",
+  "Reset to {{key}}": "恢复为 {{key}}",
+  "Hold Ctrl, Cmd or Alt together with the key.": "请同时按住 Ctrl、Cmd 或 Alt。",
+  "{{key}} already does something in the editor.": "{{key}} 在编辑器中已有其他用途。",
+  "{{key}} belongs to the browser.": "{{key}} 由浏览器使用。",
+  "Use a letter, a digit or a function key.": "请使用字母、数字或功能键。"
 }
