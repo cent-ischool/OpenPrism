@@ -4256,6 +4256,7 @@ export default function EditorPage() {
     try {
       // The server reads files from storage: make sure it has what is on screen (this flushes a live document too).
       await (saveActiveFileRef.current() as unknown as Promise<unknown>);
+      if (run !== aiRunRef.current) return; // cancelled while saving: nothing was asked yet
       const state = view.state;
       const head = state.selection.main.head;
       const line = state.doc.lineAt(head);

@@ -293,7 +293,7 @@ test('Cancel stops waiting, tells the server and leaves the project untouched; a
   await stubAgent(page, () => [{ path: 'main.tex', original, content: original.replace('Hello.', 'Hello, world.') }], [], 2500);
   const cancelled = page.waitForRequest((r) => /\/api\/jobs\/[0-9a-f-]+\/cancel$/.test(r.url()) && r.method() === 'POST');
   await ask(page, 'extend');
-  await expect(bar(page).getByRole('status')).toBeVisible(); // progress while it runs
+  await expect(bar(page).getByRole('status')).toContainText('Thinking'); // the job runs; before that there is none to cancel
   await bar(page).getByRole('button', { name: 'Cancel' }).click();
   await cancelled;
   await expect(bar(page)).toContainText('Cancelled.');
