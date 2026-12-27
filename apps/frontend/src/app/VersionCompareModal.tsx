@@ -103,7 +103,7 @@ export default function VersionCompareModal({ projectId, versions, initialFrom, 
   const tone = (status: VersionFileChange['status']) => (status === 'added' ? 'success' : status === 'removed' ? 'danger' : 'warning');
 
   return (
-    <Modal title={t('Compare versions')} onClose={onClose} size="lg" closeLabel={t('Close')}>
+    <Modal title={t('Compare versions')} onClose={onClose} size="full" closeLabel={t('Close')}>
       <div className="version-compare" data-testid="version-compare-modal">
         <div className="version-compare-pickers">
           <div className="op-field">

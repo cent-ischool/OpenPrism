@@ -327,6 +327,53 @@ test('Compare restores one file from an older version and leaves the others alon
   await expect(rows(page)).toHaveCount(2); // a single-file restore records no version
 });
 
+test('the compare dialog uses the window and cuts no line off', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const session = await newAccount('ver');
+  const text = (word: string) => doc(Array.from({ length: 60 }, (_, i) => `${word} ${i} ${'averyveryverylongwordwithoutaspace'.repeat(8)}`).join('\n% '));
+  const id = await newProject(session, 'Paper', { 'main.tex': doc('Short') });
+  await compileViaApi(session, id);
+  await putFile(session, id, 'main.tex', text('% after'));
+  await openEditor(page, session, id);
+  await openVersions(page);
+  await rows(page).first().click();
+  await page.getByTestId('version-compare').click();
+  const dialog = page.getByTestId('version-compare-modal');
+  await expect(addedLine(page)).toBeVisible();
+
+  const column = page.locator('.split-column').nth(1);
+  for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
+    await page.setViewportSize(size);
+    const box = (await column.boundingBox())!;
+    expect(box.height).toBeGreaterThan(size.height * 0.45);
+    expect(box.width).toBeGreaterThan(size.width * 0.3);
+    expect(await column.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0); // nothing past the right edge
+  }
+});
+
+test('a dialog opened from the Versions panel stays when the window becomes phone sized', async ({ page }) => {
+  const session = await newAccount('ver');
+  const id = await twoVersions(session);
+  await openEditor(page, session, id); // 1500 px wide
+  await openVersions(page);
+  await rows(page).nth(1).click();
+  await page.getByTestId('version-compare').click();
+  const dialog = page.getByTestId('version-compare-modal');
+  await expect(addedLine(page)).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 800 }); // the side panels fold away on the way
+  await page.locator('[data-testid="compare-file"][data-path="extra.tex"]').click();
+  await expect(dialog).toContainText('only in the second version');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1500, height: 900 }); // the same for the panel's other dialogs, e.g. the restore question
+  await page.getByTestId('version-restore').click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.getByRole('dialog').getByText('#1').first()).toBeVisible();
+});
+
 // ── PDF comparison ──
 
 const threePages = (middle: string) =>
@@ -365,8 +412,9 @@ test('the PDF comparison finds the page that changed and highlights it', async (
 
   await page.getByRole('button', { name: 'Highlight changes' }).click();
   await expect(page.getByTestId('pdf-compare-highlight')).toHaveCount(3);
-  // the changed page is tinted where the words differ, the others are not
-  const tinted = await page.getByTestId('pdf-compare-highlight').evaluateAll((imgs) => imgs.map((img) => {
+  await expect(page.getByTestId('pdf-compare-legend')).toBeVisible();
+  // On the changed page the new words are tinted green and there is a red outline where the old ones were; the others have neither.
+  const marks = await page.getByTestId('pdf-compare-highlight').evaluateAll((imgs) => imgs.map((img) => {
     const el = img as HTMLImageElement;
     const c = document.createElement('canvas');
     c.width = el.naturalWidth;
@@ -374,13 +422,17 @@ test('the PDF comparison finds the page that changed and highlights it', async (
     const ctx = c.getContext('2d')!;
     ctx.drawImage(el, 0, 0);
     const d = ctx.getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 120 && d[i + 2] < 120) n += 1;
-    return n;
+    let [green, red] = [0, 0];
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 1] > d[i] + 40 && d[i + 1] > d[i + 2] + 20) green += 1;
+      if (d[i] > d[i + 1] + 80 && d[i] > d[i + 2] + 80) red += 1;
+    }
+    return { green, red };
   }));
-  expect(tinted[0]).toBe(0);
-  expect(tinted[1]).toBeGreaterThan(50);
-  expect(tinted[2]).toBe(0);
+  expect(marks[0]).toEqual({ green: 0, red: 0 });
+  expect(marks[1].green).toBeGreaterThan(50);
+  expect(marks[1].red).toBeGreaterThan(50);
+  expect(marks[2]).toEqual({ green: 0, red: 0 });
 });
 
 test('the PDF comparison against the current build, an extra page, and a failed version', async ({ page }) => {
