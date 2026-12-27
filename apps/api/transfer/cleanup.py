@@ -7,7 +7,7 @@ import logging
 from django.db import transaction
 
 from jobs.models import Job
-from projects import files as pfiles
+from projects import files as pfiles, storage
 from projects.models import Project
 
 log = logging.getLogger(__name__)
@@ -27,12 +27,13 @@ def discard_target(job):
         job.save(update_fields=['project', 'result', 'progress_log', 'updated_at'])
         if project is None:
             return False  # the user deleted it already
-        gone = Project(pk=project.pk)  # delete() clears project.pk; storage cleanup below needs the id
+        project_id, prefixes = project.pk, pfiles.storage_prefixes(project)  # not this job's own: it is detached above
         project.delete()
     try:
-        pfiles.delete_project_files(gone)
+        for prefix in prefixes:
+            storage.delete_prefix(prefix)
     except Exception:  # the rows are gone; leftover objects only cost storage
-        log.exception('could not delete storage of discarded transfer target %s', gone.pk)
+        log.exception('could not delete storage of discarded transfer target %s', project_id)
     return True
 
 

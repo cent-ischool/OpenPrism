@@ -6,7 +6,7 @@ blocks: a team workspace where you are the only owner and other people remain, b
 workspace nobody can administer. Make one of them an owner first."""
 from django.db import transaction
 
-from projects import files as pfiles
+from projects import files as pfiles, storage
 from projects.models import Membership, Workspace
 
 from .passwords import revoke_refresh_tokens
@@ -30,11 +30,11 @@ def workspaces_to_delete(user):
 
 def delete_account(user):
     workspaces = workspaces_to_delete(user)
-    projects = [p for w in workspaces for p in w.projects.all()]
     with transaction.atomic():
+        prefixes = [prefix for w in workspaces for p in w.projects.select_for_update() for prefix in pfiles.storage_prefixes(p)]
         revoke_refresh_tokens(user)
         for workspace in workspaces:
             workspace.delete()  # cascades to projects, files, versions, invites
         user.delete()  # cascades to memberships and the Zotero connection
-    for project in projects:  # storage last: a failure above leaves everything as it was
-        pfiles.delete_project_files(project)
+    for prefix in prefixes:  # storage last: a failure above leaves everything as it was
+        storage.delete_prefix(prefix)

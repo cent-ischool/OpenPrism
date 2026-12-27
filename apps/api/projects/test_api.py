@@ -17,7 +17,7 @@ from accounts.serializers import RegisterSerializer
 from templates_app import service as templates
 from templates_app.models import Template
 
-from . import files
+from . import files, storage
 from .models import Membership, Project
 
 User = get_user_model()
@@ -104,7 +104,15 @@ class ProjectTests(ApiBase):
     def test_permanent_delete_removes_files(self):
         pid = self.new_project()
         self.c.post(f'/api/projects/{pid}/upload', {'files': SimpleUploadedFile('a.png', b'x')}, format='multipart')
+        project = Project.objects.get(pk=pid)
+        job = project.jobs.create(type='compile', status='success')
+        storage.put_bytes(f'jobs/{job.id}/output.pdf', b'%PDF')
+        self.addCleanup(storage.delete_prefix, f'jobs/{job.id}/')
+        prefixes = files.storage_prefixes(project)
+        self.assertIn(f'jobs/{job.id}/', prefixes)
         self.assertTrue(self.c.delete(f'/api/projects/{pid}/permanent').data['ok'])
+        for prefix in prefixes:
+            self.assertIsNone(storage.last_modified(prefix), prefix)  # nothing left in the bucket
         self.assertEqual(self.c.get('/api/projects').data['projects'], [])
         self.assertEqual(self.c.get(f'/api/projects/{pid}/tree').status_code, 404)
 

@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import timedelta
 
 from celery import shared_task
@@ -30,6 +31,11 @@ def finish(job, status, error='', result=None):
     job.save(update_fields=['status', 'error', 'result', 'updated_at'])
 
 
+def gone(job):
+    """The project (and with it the job) was deleted while we worked: there is nobody to report to, nothing to store."""
+    return not Job.objects.filter(pk=job.pk).exists()
+
+
 @shared_task(name='jobs.tasks.compile_project', soft_time_limit=300, time_limit=330)
 def compile_project(job_id):
     try:
@@ -50,10 +56,14 @@ def compile_project(job_id):
     except SoftTimeLimitExceeded:
         return finish(job, Job.FAILED, 'Compilation timed out.')  # usually the document: not a crash of ours
     except Exception as exc:
+        if gone(job):
+            return
         log.exception('compile job %s crashed', job_id)
         metrics.job_crashed(job.type)
         return finish(job, Job.FAILED, f'Compilation failed: {exc}')
 
+    if gone(job):
+        return
     result = {'log': out['log'], 'exitStatus': out['status'], 'engine': params['engine'], 'mainFile': params['mainFile'],
               'focus': out.get('focus')}
     if not out['pdf']:  # a failed compile is kept too, with its log, so users can see what broke it
@@ -116,4 +126,22 @@ def cleanup_old_jobs():
         job_secrets.delete(str(job.id))
         job.delete()
         n += 1
+    return n + delete_orphans(cutoff)
+
+
+def delete_orphans(cutoff):
+    """Delete stored output whose job no longer exists: written just after its project was deleted, or left by a
+    release before #137. Only output older than `cutoff`, because an upload is stored shortly before its job row."""
+    n = 0
+    for folder in storage.list_folders('jobs/'):
+        try:
+            job_id = uuid.UUID(folder.split('/')[1])
+        except ValueError:
+            continue  # not ours
+        if Job.objects.filter(pk=job_id).exists():
+            continue
+        written = storage.last_modified(folder)
+        if written and written < cutoff:
+            storage.delete_prefix(folder)
+            n += 1
     return n
