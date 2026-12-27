@@ -64,6 +64,24 @@ def tool_call(name, args, call_id='c1'):
                                              'function': {'name': name, 'arguments': json.dumps(args)}}]}
 
 
+def stream_reply(events, pause=None, finish=True):
+    """A FakeLLM reply that is streamed: each event is a delta (or, with an 'error' or 'choices' key, a whole event).
+    `pause(n)` is called after the n-th event has been sent (from 1)."""
+    def reply(handler):
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        handler.end_headers()
+        for n, event in enumerate(events, 1):
+            whole = event if {'error', 'choices'} & set(event) else {'choices': [{'index': 0, 'delta': event}]}
+            handler.wfile.write(f'data: {json.dumps(whole, ensure_ascii=False)}\n\n'.encode())
+            handler.wfile.flush()
+            if pause:
+                pause(n)
+        if finish:
+            handler.wfile.write(b'data: [DONE]\n\n')
+    return reply
+
+
 class FakeZotero:
     """A stand-in for api.zotero.org. `routes` maps a request path (no query) to a reply: (status, body, headers) where
     body is JSON-serialisable or a str (sent as is), or a callable(handler_query_dict) returning such a tuple. Every

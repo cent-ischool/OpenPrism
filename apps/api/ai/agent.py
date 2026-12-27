@@ -245,7 +245,7 @@ def _describe(name, args):
             'apply_patch': f'Editing {path or "a file"}'}.get(name, name.replace('_', ' ').capitalize())
 
 
-def tools_mode(p, project, cfg, lang, progress=None, cancelled=None):
+def tools_mode(p, project, cfg, lang, progress=None, cancelled=None, on_text=None):
     if project is None:
         return {'ok': False, 'reply': t(lang, 'missing_project_id_tools'), 'patches': []}
     if not llm.resolve_config(cfg)['api_key']:
@@ -266,7 +266,7 @@ def tools_mode(p, project, cfg, lang, progress=None, cancelled=None):
             raise Cancelled()
         if progress:
             progress('Thinking…' if step == 0 else 'Thinking again…')
-        res = llm.chat_raw(messages, cfg, tools=TOOLS, cancelled=cancelled)
+        res = llm.chat_raw(messages, cfg, tools=TOOLS, cancelled=cancelled, on_text=on_text)
         if not res['ok']:
             return {'ok': False, 'reply': res['error'], 'patches': box.patches}
         message = res['message']
@@ -286,9 +286,10 @@ def tools_mode(p, project, cfg, lang, progress=None, cancelled=None):
     return {'ok': True, 'reply': f'Stopped after {MAX_STEPS} steps without a final answer.', 'patches': box.patches}
 
 
-def run(p, project, cfg, lang, progress=None, cancelled=None):
+def run(p, project, cfg, lang, progress=None, cancelled=None, on_text=None):
+    """`on_text` gets the model's text while it is being written; only in-place edits show it."""
     if (p.get('interaction') or 'agent') == 'chat':
         return chat_mode(p, cfg, lang, cancelled)
     if p.get('mode') == 'tools':
-        return tools_mode(p, project, cfg, lang, progress, cancelled)
+        return tools_mode(p, project, cfg, lang, progress, cancelled, on_text if p.get('editContext') else None)
     return direct_mode(p, cfg, lang, cancelled)

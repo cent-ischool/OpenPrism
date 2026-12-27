@@ -15,8 +15,10 @@ interface Seen { body: any }
 /**
  * Serve the AI job protocol: POST answers `{jobId}` at once (the client asks with `async: true`), and
  * GET /api/jobs/:id says `running` until `delayMs` has passed, then returns `answer(body)` as the job's result.
+ * `partial(n)` is what the model has written at the n-th poll (from 1).
  */
-async function stubAiJob(page: Page, url: string, answer: (body: any) => unknown, seen: Seen[] = [], delayMs = 0) {
+async function stubAiJob(page: Page, url: string, answer: (body: any) => unknown, seen: Seen[] = [], delayMs = 0, partial?: (poll: number) => string) {
+  let polls = 0;
   const jobs = new Map<string, { readyAt: number; result: unknown }>();
   await page.route(`**${url}`, async (route) => {
     const body = route.request().postDataJSON();
@@ -29,7 +31,11 @@ async function stubAiJob(page: Page, url: string, answer: (body: any) => unknown
     const job = jobs.get(route.request().url().split('/').pop()!);
     if (!job) return route.continue();
     const done = Date.now() >= job.readyAt;
-    await route.fulfill({ json: { ok: true, status: done ? 'success' : 'running', progressLog: ['Thinking…'], error: '', result: done ? job.result : null } });
+    polls += 1;
+    await route.fulfill({ json: {
+      ok: true, status: done ? 'success' : 'running', progressLog: ['Thinking…'], error: '', result: done ? job.result : null,
+      ...(done ? {} : { partialText: partial?.(polls) ?? '' })
+    } });
   });
   return seen;
 }
@@ -302,6 +308,35 @@ test('Cancel stops waiting, tells the server and leaves the project untouched; a
   expect(await editorText(page)).not.toContain('Hello, world.');
   await barInput(page).fill('try again'); // the bar is usable again
   await expect(bar(page).getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
+test('the text the model is writing appears in the bar while the request runs, and Cancel still works', async ({ page }) => {
+  const session = await newAccount('ai');
+  const id = await newProject(session, 'Paper', { 'main.tex': doc('Hello.') });
+  await openEditor(page, session, id);
+  const lines = (n: number) => Array.from({ length: n * 20 }, (_, i) => `Line ${i + 1} of the new text.`).join('\n');
+  await stubAiJob(page, '/api/agent/run', () => ({ ok: true, reply: 'All done.', suggestion: '', patches: [] }), [], 3500, lines);
+  const written = bar(page).getByLabel('What the AI has written so far');
+
+  await ask(page, 'write a paragraph');
+  await expect(written).toContainText('Line 20 of the new text.');
+  await expect(bar(page).getByRole('status')).toHaveText('Thinking…'); // the step is still named
+  await expect(written).toContainText('Line 40 of the new text.');
+  // It follows the text: the newest line is the one in view.
+  await expect.poll(() => written.evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThanOrEqual(1);
+  expect(await written.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(bar(page)).toContainText('All done.');
+  await expect(written).toHaveCount(0);
+  expect(await editorText(page)).not.toContain('of the new text');
+
+  await barInput(page).fill('again');
+  await barInput(page).press('Enter');
+  await expect(written).toBeVisible();
+  const cancelled = page.waitForRequest((r) => /\/api\/jobs\/[0-9a-f-]+\/cancel$/.test(r.url()) && r.method() === 'POST');
+  await bar(page).getByRole('button', { name: 'Cancel' }).click();
+  await cancelled;
+  await expect(bar(page)).toContainText('Cancelled.');
+  await expect(written).toHaveCount(0);
 });
 
 test('a rate-limit answer is shown in the bar and the bar stays usable', async ({ page }) => {

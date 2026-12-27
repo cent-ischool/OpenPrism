@@ -96,7 +96,9 @@ class PureTests(SimpleTestCase):
 
 
 @override_settings(LLM_ALLOW_PRIVATE_ENDPOINTS=True)
-class AiApiTests(ApiBase):
+class AiBase(ApiBase):
+    """AI jobs run inline, against a FakeLLM."""
+
     def setUp(self):
         super().setUp()
         sync = lambda job_id, secrets=None: ai_tasks.run_ai_job.run(job_id, secrets)  # run the worker task inline
@@ -112,6 +114,8 @@ class AiApiTests(ApiBase):
     def cfg(self, fake):
         return {'endpoint': fake.url, 'apiKey': KEY, 'model': 'm1'}
 
+
+class AiApiTests(AiBase):
     def assert_key_not_persisted(self):
         for job in Job.objects.all():
             blob = json.dumps([job.params, job.result, job.progress_log, job.error])
