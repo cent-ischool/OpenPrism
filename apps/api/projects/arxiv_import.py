@@ -108,7 +108,6 @@ def run(job_id_str, progress):
             progress({'phase': 'extract', 'percent': -1})
             extract_into(project, tmp.name)
     except Exception:
-        pfiles.delete_project_files(project)
-        project.delete()
+        pfiles.delete_project(project)
         raise
     return project

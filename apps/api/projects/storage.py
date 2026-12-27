@@ -74,6 +74,20 @@ def delete_prefix(prefix):
         delete_keys(obj['Key'] for obj in page.get('Contents', []))
 
 
+def list_folders(prefix):
+    """The folders directly under `prefix` (each ending in /)."""
+    paginator = get_client().get_paginator('list_objects_v2')
+    for page in paginator.paginate(Bucket=settings.S3_BUCKET, Prefix=prefix, Delimiter='/'):
+        yield from (p['Prefix'] for p in page.get('CommonPrefixes', []))
+
+
+def last_modified(prefix):
+    """When the newest object under `prefix` was written (None when there is none)."""
+    paginator = get_client().get_paginator('list_objects_v2')
+    return max((obj['LastModified'] for page in paginator.paginate(Bucket=settings.S3_BUCKET, Prefix=prefix)
+                for obj in page.get('Contents', [])), default=None)
+
+
 def presigned_url(key, expires=3600, filename=None):
     params = {'Bucket': settings.S3_BUCKET, 'Key': key}
     if filename:
