@@ -420,3 +420,45 @@ test('the Assistant panel gets its reply by polling the job too', async ({ page 
   await expect(page.getByText('A reply from the job.')).toBeVisible();
   expect(seen[0].body.async).toBe(true);
 });
+
+test('the diff of a long proposal uses the room of the preview and of the dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const session = await newAccount('ai');
+  const lines = (word: string) => doc(Array.from({ length: 60 }, (_, i) => `Line ${i + 1} ${word} has a sentence that is long enough to wrap in a narrow column.`).join('\n'));
+  const id = await newProject(session, 'Paper', { 'main.tex': lines('before') });
+  await openEditor(page, session, id);
+  await stubAgent(page, () => [{ path: 'main.tex', original: lines('before'), content: lines('after') }]);
+  await ask(page, 'rewrite it');
+  await expect(page.getByText('Diff Preview (1)')).toBeVisible();
+
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+  const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
+    await page.setViewportSize(size);
+    // The preview: the card reaches the bottom of its panel, and a column is wide enough to read.
+    const panel = await box('.diff-panel');
+    const card = await box('.diff-item');
+    expect(panel.y + panel.height - (card.y + card.height)).toBeLessThan(24);
+    expect((await box('.diff-panel .split-diff')).height).toBeGreaterThan(size.height * 0.4);
+    expect((await box('.diff-panel .split-column >> nth=0')).width).toBeGreaterThan(230);
+    await expect(page.locator('.diff-panel .split-column').nth(1).getByText('Line 1 after')).toBeInViewport(); // not 60 empty rows down
+    await expect(page.getByRole('button', { name: 'Apply change' })).toBeInViewport();
+    expect(await sideways()).toBeLessThanOrEqual(0);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('.diff-item').getByRole('button', { name: 'Zoom' }).click();
+  const dialog = page.getByRole('dialog', { name: /Diff/ });
+  await expect(dialog).toBeVisible();
+  const column = dialog.locator('.split-column').first();
+  const tall = (await column.boundingBox())!;
+  expect(tall.height).toBeGreaterThan(600);
+  expect(tall.width).toBeGreaterThan(600);
+  await page.setViewportSize({ width: 1024, height: 700 });
+  const short = (await column.boundingBox())!;
+  expect(short.height).toBeGreaterThan(400);
+  expect(short.height).toBeLessThan(tall.height); // it follows the window
+  // Only the diff scrolls, not the dialog around it.
+  expect(await dialog.locator('.op-modal-body').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+  expect(await column.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+});

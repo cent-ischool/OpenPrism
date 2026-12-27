@@ -1,0 +1,66 @@
+# What a rehearsed restore restores into (rehearse.sh): an empty Postgres, S3 store (Garage) and Redis that live and die with
+# the namespace. Nothing here is kept: emptyDir only, passwords made for the occasion.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: garage}
+data:
+  garage.toml: |
+    metadata_dir = "/data/meta"
+    data_dir = "/data/data"
+    db_engine = "sqlite"
+    replication_factor = 1
+    rpc_bind_addr = "[::]:3901"
+    rpc_public_addr = "127.0.0.1:3901"
+    [s3_api]
+    s3_region = "us-east-1"
+    api_bind_addr = "[::]:3900"
+    root_domain = ".s3.invalid"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: stores}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: stores}}
+  template:
+    metadata: {labels: {app: stores}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:17-bookworm      # not older than the server the dump came from
+          env:
+            - {name: POSTGRES_USER, value: openprism_restore}
+            - {name: POSTGRES_DB, value: openprism_restore}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: db-password}}}
+            - {name: PGDATA, value: /data/pg}
+          # Over TCP: while the image sets itself up it runs a server that listens on its socket only.
+          readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -U, openprism_restore]}, periodSeconds: 2}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts: [{name: pg, mountPath: /data}]
+        - name: garage
+          image: dxflrs/garage:v1.0.1
+          env:
+            - {name: GARAGE_RPC_SECRET, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: rpc-secret}}}
+          readinessProbe: {exec: {command: [/garage, status]}, periodSeconds: 2}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            - {name: s3, mountPath: /data}
+            - {name: config, mountPath: /etc/garage.toml, subPath: garage.toml}
+        - name: redis
+          image: redis:7-alpine
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumes:
+        - {name: pg, emptyDir: {sizeLimit: 10Gi}}
+        - {name: s3, emptyDir: {sizeLimit: 20Gi}}
+        - {name: config, configMap: {name: garage}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: stores}
+spec:
+  selector: {app: stores}
+  ports:
+    - {name: postgres, port: 5432}
+    - {name: s3, port: 3900}
+    - {name: redis, port: 6379}

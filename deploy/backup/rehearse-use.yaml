@@ -1,0 +1,38 @@
+# After the restore: bring the data up to the running release and use it (rehearse.sh, rehearse.py).
+apiVersion: batch/v1
+kind: Job
+metadata: {name: use}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: ghcr-login-secret}]
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: use
+          image: __API_IMAGE__
+          command: ["sh", "-ec", "python manage.py migrate --noinput | tail -n 5; python manage.py shell < /rehearse/rehearse.py"]
+          env:
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: db-password}}}
+            - {name: DATABASE_URL, value: "postgres://openprism_restore:$(DB_PASSWORD)@stores:5432/openprism_restore"}
+            - {name: REDIS_URL, value: "redis://stores:6379/0"}
+            - {name: APP_BASE_URL, value: "https://not-used.invalid"}
+            - {name: DJANGO_ALLOWED_HOSTS, value: testserver}
+            - {name: DJANGO_SECRET_KEY, valueFrom: {secretKeyRef: {name: openprism-core, key: DJANGO_SECRET_KEY}}}
+            - {name: CREDENTIAL_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: openprism-core, key: CREDENTIAL_ENCRYPTION_KEY}}}
+            - {name: S3_ENDPOINT_URL, value: "http://stores:3900"}
+            - {name: S3_REGION, value: us-east-1}
+            - {name: S3_BUCKET, value: openprism-restore}
+            - {name: S3_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: s3-access-key}}}
+            - {name: S3_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: openprism-app-creds, key: s3-secret-key}}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: rehearse, mountPath: /rehearse}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 512Mi}}
+        - {name: rehearse, configMap: {name: rehearse}}

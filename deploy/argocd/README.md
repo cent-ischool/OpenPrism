@@ -18,7 +18,7 @@ Argo CD sync: wave -1 settings ─► Sync hook: migrate (+ built-in templates) 
 | `root.yaml` | app of apps: watches `apps/` on `main` |
 | `apps/openprism.yaml` | the release: chart at the **tag**; the cluster's values (`valuesObject`, here) and `secrets/` from **main**; `secrets.revision` rolls the pods after a re-seal |
 | `apps/sealed-secrets.yaml` | Sealed Secrets controller (pinned chart) |
-| `secrets/` | SealedSecrets `openprism-core`, `openprism-ai` and `openprism-backup` (if set), `ghcr-login-secret` |
+| `secrets/` | SealedSecrets `openprism-core`, `openprism-ai`, `openprism-backup` and `openprism-alerts` (if set), `ghcr-login-secret` |
 
 `openprism-app-creds` (database password, S3 keys) is still made once by `deploy/bootstrap` and is not in git.
 

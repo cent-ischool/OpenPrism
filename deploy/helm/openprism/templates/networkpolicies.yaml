@@ -59,10 +59,26 @@ spec:
   ingress:
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: web}}}]
       ports: [{protocol: TCP, port: 8000}]
+    {{- if .Values.monitoring.stack.enabled }}
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: monitoring}}}]     # our own Prometheus
+      ports: [{protocol: TCP, port: 8000}]
+    {{- end }}
     {{- with .Values.monitoring.namespace }}
     - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ . }}}}}]     # Prometheus scraping /metrics
       ports: [{protocol: TCP, port: 8000}]
     {{- end }}
+{{- if .Values.monitoring.stack.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: monitoring-to-api, labels: {app.kubernetes.io/part-of: openprism}}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: monitoring}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: api}}}]
+      ports: [{protocol: TCP, port: 8000}]
+{{- end }}
 ---
 # The data services live outside the cluster, so the rule is by address and port.
 apiVersion: networking.k8s.io/v1
@@ -96,7 +112,8 @@ spec:
             except: {{ $private | toJson }}
       ports: [{protocol: TCP, port: 443}]
 ---
-# Outgoing mail: only the worker that runs the `import` queue (accounts.tasks.send_email) may reach SMTP submission ports.
+# Outgoing mail: only the worker that runs the `import` queue (accounts.tasks.send_email) and the monitoring pod (alerts) may
+# reach SMTP submission ports.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: smtp-egress, labels: {app.kubernetes.io/part-of: openprism}}

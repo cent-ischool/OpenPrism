@@ -1,56 +1,15 @@
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min?url';
+import type { Rgb } from './pageDiff';
 
 GlobalWorkerOptions.workerSrc = pdfWorker;
 
-// Visual comparison of two PDFs, page by page, by pixels: render both pages at the same width and mark the pixels that
-// differ. Everything runs in the browser; nothing is sent to the server.
+// Visual comparison of two PDFs, page by page, by pixels: render both pages at the same width here, compare them in
+// pageDiff.ts. Everything runs in the browser; nothing is sent to the server.
 
 /** Pages compared at most; longer documents report the rest as not compared. */
 export const MAX_COMPARE_PAGES = 200;
-/** Per-channel difference (0-255) below which a pixel counts as equal, so anti-aliasing noise is not a change. */
-const TOLERANCE = 32;
-/** Changed pixels in the highlight image are painted this strongly over the page. */
-const TINT_ALPHA = 0.85;
-
-export type Rgb = [number, number, number];
-
-export interface PageDiff {
-  /** Pixels that differ; 0 for identical pages. */
-  changedPixels: number;
-  /** True when the pages differ, have different sizes, or the page exists on one side only. */
-  changed: boolean;
-  /** The highlight image: the "after" page faded, with changed pixels in the tint colour. */
-  highlight: ImageData;
-}
-
-/**
- * Compare two rendered pages. A missing side (null) or a size mismatch makes the page changed as a whole; the highlight
- * is then the side that exists, fully tinted. Pure: no DOM access, so it is easy to test.
- */
-export function diffPages(before: ImageData | null, after: ImageData | null, tint: Rgb): PageDiff {
-  const base = after ?? before;
-  if (!base) throw new Error('diffPages needs at least one page');
-  const out = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
-  const whole = !before || !after || before.width !== after.width || before.height !== after.height;
-  let changedPixels = 0;
-  for (let i = 0; i < out.data.length; i += 4) {
-    const differs = whole || (
-      Math.abs(before!.data[i] - after!.data[i]) > TOLERANCE ||
-      Math.abs(before!.data[i + 1] - after!.data[i + 1]) > TOLERANCE ||
-      Math.abs(before!.data[i + 2] - after!.data[i + 2]) > TOLERANCE
-    );
-    for (let c = 0; c < 3; c += 1) {
-      const v = out.data[i + c];
-      // changed pixels take the tint; unchanged ones fade towards white so the changes stand out
-      out.data[i + c] = differs ? Math.round(v * (1 - TINT_ALPHA) + tint[c] * TINT_ALPHA) : Math.round(v + (255 - v) * 0.6);
-    }
-    out.data[i + 3] = 255;
-    if (differs) changedPixels += 1;
-  }
-  return { changedPixels, changed: whole || changedPixels > 0, highlight: out };
-}
 
 export async function openPdf(data: ArrayBuffer): Promise<PDFDocumentProxy> {
   return getDocument({ data: new Uint8Array(data) }).promise;
