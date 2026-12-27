@@ -2,8 +2,10 @@ import logging
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
+from django.utils import timezone
 
 from common import metrics
+from jobs import cancel
 from jobs.models import Job
 from jobs.tasks import ACTIVE, finish
 from projects import storage
@@ -24,12 +26,13 @@ def run_ai_job(job_id, secrets=None):
         return
     if job.status not in ACTIVE:
         return
-    job.status = Job.RUNNING
-    job.save(update_fields=['status', 'updated_at'])
+    if not Job.objects.filter(pk=job.pk, status__in=ACTIVE).update(status=Job.RUNNING, updated_at=timezone.now()):
+        return  # cancelled since we read it
     try:
         body = HANDLERS[job.type](job, secrets or {})
     except Cancelled:
-        return  # the cancel endpoint already ended the job
+        job.refresh_from_db(fields=['result'])
+        return cancel.end(job)  # usually the endpoint has done this already
     except SoftTimeLimitExceeded:
         return finish(job, Job.FAILED, 'The AI request timed out.', {'body': {'ok': False, 'error': 'The AI request timed out.'}})
     except Exception as exc:

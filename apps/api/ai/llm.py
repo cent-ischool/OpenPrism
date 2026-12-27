@@ -2,6 +2,7 @@
 
 API keys are never stored: they are passed in per call (or read from the worker's environment).
 """
+import asyncio
 import os
 import re
 
@@ -11,6 +12,27 @@ from django.conf import settings
 from .ssrf import BlockedEndpoint, assert_public_url
 
 DEFAULT_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
+CANCEL_CHECK_SECONDS = 0.5
+
+
+class Cancelled(Exception):
+    """The user cancelled the request: stop spending tokens and drop the result."""
+
+
+async def _post_unless(cancelled, url, **kwargs):
+    """POST, but drop the connection (so the provider can stop generating) and raise Cancelled once `cancelled()` is
+    true. It is called on the event loop, so it must be quick and must not use the database."""
+    async with httpx.AsyncClient() as client:
+        call = asyncio.create_task(client.post(url, **kwargs))
+        try:
+            while not call.done():
+                if cancelled():
+                    raise Cancelled()
+                await asyncio.wait({call}, timeout=CANCEL_CHECK_SECONDS)
+            return call.result()
+        finally:
+            call.cancel()
+            await asyncio.wait({call})
 
 
 def normalize_chat_endpoint(endpoint):
@@ -41,8 +63,9 @@ def resolve_config(cfg=None):
     }
 
 
-def chat_raw(messages, cfg=None, tools=None, temperature=0.2):
-    """POST a chat completion. Returns {'ok': True, 'message': {...}} or {'ok': False, 'error': str}."""
+def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None):
+    """POST a chat completion. Returns {'ok': True, 'message': {...}} or {'ok': False, 'error': str}. With `cancelled`
+    (a function), raises Cancelled soon after it becomes true, also in the middle of the call."""
     c = resolve_config(cfg)
     if not c['api_key']:
         return {'ok': False, 'error': 'OPENPRISM_LLM_API_KEY not set'}
@@ -62,8 +85,9 @@ def chat_raw(messages, cfg=None, tools=None, temperature=0.2):
     if tools:
         body['tools'] = tools
     try:
-        res = httpx.post(url, json=body, headers={'Authorization': f"Bearer {c['api_key']}"},
-                         timeout=settings.LLM_TIMEOUT_SECONDS, follow_redirects=False)
+        kwargs = {'json': body, 'headers': {'Authorization': f"Bearer {c['api_key']}"},
+                  'timeout': settings.LLM_TIMEOUT_SECONDS, 'follow_redirects': False}
+        res = asyncio.run(_post_unless(cancelled, url, **kwargs)) if cancelled else httpx.post(url, **kwargs)
     except httpx.HTTPError as exc:
         return {'ok': False, 'error': f'LLM request failed: {exc}'}
     if res.status_code >= 400:
@@ -78,9 +102,9 @@ def chat_raw(messages, cfg=None, tools=None, temperature=0.2):
     return {'ok': True, 'message': message}
 
 
-def chat(messages, cfg=None):
+def chat(messages, cfg=None, cancelled=None):
     """Plain completion. Returns {'ok': True, 'content': str} or {'ok': False, 'error': str}."""
-    res = chat_raw(messages, cfg)
+    res = chat_raw(messages, cfg, cancelled=cancelled)
     if not res['ok']:
         return res
     return {'ok': True, 'content': res['message'].get('content') or ''}
