@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
+import { createTwoFilesPatch } from 'diff';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,5 +120,58 @@ test('deleting a file someone has open tells them and moves them to the main fil
   await guest.page.waitForTimeout(2_000);
   const tree = await api(session, `/api/projects/${id}/tree`) as { items: { path: string }[] };
   expect(tree.items.map((i) => i.path)).not.toContain('notes.tex');
+  await guest.context.close();
+});
+
+test('accepting an AI proposal for two files keeps what someone types in the other one meanwhile (#128)', async ({ page, browser }) => {
+  const session = await newAccount('live');
+  const intro = 'First line.\nSecond line.\nThird line.\n';
+  const id = await newProject(session, 'Live', { 'main.tex': doc, 'intro.tex': intro });
+  const guest = await guestWithFileOpen(browser, session, id, 'intro.tex');
+  await expect.poll(() => editorText(guest.page)).toContain('Third line.');
+  const stored = async (path: string) => (await api(session, `/api/projects/${id}/file?path=${path}`)).content as string;
+
+  await signIn(page, session);
+  await page.goto(`/editor/${id}`);
+  await expect(page.locator('.cm-content')).toContainText('Original text.');
+  const patches = [
+    { path: 'main.tex', original: doc, content: doc.replace('Original text.', 'Text by AI.') },
+    { path: 'intro.tex', original: intro, content: intro.replace('First line.', 'First line by AI.') }
+  ].map((p) => ({ ...p, diff: createTwoFilesPatch(p.path, p.path, p.original, p.content) }));
+  const jobs = new Set<string>();
+  await page.route('**/api/agent/run', async (route) => {
+    const { jobId } = route.request().postDataJSON() as { jobId: string };
+    jobs.add(jobId);
+    await route.fulfill({ json: { ok: true, jobId, status: 'queued' } });
+  });
+  await page.route(/\/api\/jobs\/[0-9a-f-]+$/, (route) => (jobs.has(route.request().url().split('/').pop()!)
+    ? route.fulfill({ json: { ok: true, status: 'success', progressLog: [], error: '', result: { ok: true, reply: 'Done.', suggestion: '', patches } } })
+    : route.continue()));
+  // The guest's line arrives after the owner's editor has decided what to write, and before the server gets it.
+  let held = false;
+  await page.route(`**/api/projects/${id}/file`, async (route) => {
+    if (!held && route.request().method() === 'PUT' && route.request().postDataJSON().path === 'intro.tex') {
+      held = true;
+      await guest.page.locator('.cm-content').click();
+      await guest.page.keyboard.press('Control+End');
+      await guest.page.keyboard.type('Typed by the guest.');
+      await expect.poll(() => stored('intro.tex'), { timeout: 15_000 }).toContain('Typed by the guest.');
+    }
+    await route.continue();
+  });
+
+  await expect(page.getByRole('button', { name: 'Ask AI' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Ask AI' }).click();
+  const input = page.getByRole('dialog', { name: 'Ask AI' }).getByRole('textbox', { name: 'Ask AI' });
+  await input.fill('rewrite both');
+  await input.press('Enter');
+  await page.getByRole('button', { name: 'Apply all' }).click();
+
+  await expect.poll(() => editorText(guest.page), { timeout: 15_000 }).toContain('First line by AI.');
+  expect(await editorText(guest.page)).toContain('Typed by the guest.');
+  await expect(page.locator('.cm-content')).toContainText('Text by AI.');
+  await expect.poll(() => stored('intro.tex'), { timeout: 15_000 }).toBe(intro.replace('First line.', 'First line by AI.') + 'Typed by the guest.');
+  await expect.poll(() => stored('main.tex'), { timeout: 15_000 }).toContain('Text by AI.');
+  expect(held).toBe(true);
   await guest.context.close();
 });

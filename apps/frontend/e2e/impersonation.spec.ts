@@ -96,6 +96,8 @@ test('a used link and a session ended elsewhere say so instead of showing anothe
   const ann = await newAccount('ends');
   await adminSignIn(page);
   const tab = await viewAs(page, ann);
+  // Let the page finish first: a request of its own that fails would make it leave just as the reload below starts.
+  await tab.waitForLoadState('networkidle');
   await tab.evaluate(async () => {                                // ended on the server, as if it had run out
     const { access } = JSON.parse(window.sessionStorage.getItem('openprism-view-as')!);
     await fetch('/api/admin/impersonate', { method: 'DELETE', headers: { authorization: `Bearer ${access}` } });

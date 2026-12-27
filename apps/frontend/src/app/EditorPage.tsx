@@ -4,7 +4,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { basicSetup } from 'codemirror';
 import { latex, latexCompletionSource as packageCompletionSource } from 'codemirror-lang-latex';
 import { forceLinting, linter } from '@codemirror/lint';
 import { buildProjectIndex, projectCompletionSource, projectReferenceLinter, type ProjectIndex } from '../latex/projectIndex';
@@ -12,7 +11,7 @@ import { Compartment, EditorState, Prec, StateEffect, StateField } from '@codemi
 import { Decoration, EditorView, DecorationSet, WidgetType, keymap, gutter, GutterMarker } from '@codemirror/view';
 import { search, searchKeymap } from '@codemirror/search';
 import { autocompletion } from '@codemirror/autocomplete';
-import { toggleComment } from '@codemirror/commands';
+import { isolateHistory, toggleComment } from '@codemirror/commands';
 import { foldKeymap, foldService, indentOnInput, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as hlTags } from '@lezer/highlight';
 import { GlobalWorkerOptions, getDocument, renderTextLayer } from 'pdfjs-dist';
@@ -51,6 +50,7 @@ import {
   uploadFiles,
   visionToLatex,
   writeFile,
+  writeFileFrom,
   flushCollabFile,
   setCollabServer
 } from '../api/client';
@@ -63,7 +63,6 @@ import { SplitDiffView, buildSplitDiff } from './SplitDiff';
 import type { CompileOutcome } from '../latex/engine';
 import * as Y from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
-import { yCollab } from 'y-codemirror.next';
 import { CollabProvider } from '../collab/provider';
 import ZoteroPanel from './ZoteroPanel';
 import VersionsPanel from './VersionsPanel';
@@ -77,6 +76,7 @@ import CommentsPanel from './CommentsPanel';
 import type { PendingComment } from './CommentsPanel';
 import { contextOf, locate } from './commentAnchor';
 import { commentClicks, commentMarksField, setCommentMarks } from './commentMarks';
+import { editorSetup, liveEditing, ownUndo } from './editorSetup';
 import {
   AppTopBar,
   Avatar,
@@ -1571,7 +1571,7 @@ export default function EditorPage() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const collabProviderRef = useRef<CollabProvider | null>(null);
-  const collabDocRef = useRef<{ doc: Y.Doc; text: Y.Text; awareness: Awareness } | null>(null);
+  const collabDocRef = useRef<{ doc: Y.Doc; text: Y.Text; awareness: Awareness; undo: Y.UndoManager } | null>(null);
   const collabActiveRef = useRef(false);
   const collabColorRef = useRef<string>(pickCollabColor(collabName));
   const collabCompartment = useMemo(() => new Compartment(), []);
@@ -1661,7 +1661,7 @@ export default function EditorPage() {
         collabProviderRef.current = null;
       }
       collabDocRef.current = null;
-      view.dispatch({ effects: collabCompartment.reconfigure([]) });
+      view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
       setCollabStatus('disconnected');
       setCollabPeers([]);
       return;
@@ -1673,7 +1673,7 @@ export default function EditorPage() {
         collabProviderRef.current = null;
       }
       collabDocRef.current = null;
-      view.dispatch({ effects: collabCompartment.reconfigure([]) });
+      view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
       setCollabStatus('disconnected');
       setCollabPeers([]);
       setStatus(t('协作暂不支持该文件类型。'));
@@ -1726,8 +1726,9 @@ export default function EditorPage() {
       }
     });
     collabProviderRef.current = provider;
-    collabDocRef.current = { doc: ydoc, text: ytext, awareness };
-    view.dispatch({ effects: collabCompartment.reconfigure(yCollab(ytext, awareness)) });
+    const undo = new Y.UndoManager(ytext);
+    collabDocRef.current = { doc: ydoc, text: ytext, awareness, undo };
+    view.dispatch({ effects: collabCompartment.reconfigure(liveEditing(ytext, awareness, undo)) });
     collabActiveRef.current = true;
     provider.connect();
 
@@ -1754,7 +1755,7 @@ export default function EditorPage() {
       collabProviderRef.current = null;
       collabDocRef.current = null;
       ydoc.destroy();
-      view.dispatch({ effects: collabCompartment.reconfigure([]) });
+      view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
       setCollabPeers([]);
     };
   }, [activePath, collabCompartment, collabEnabled, collabName, collabServer, collabToken, projectId, t]);
@@ -1982,7 +1983,7 @@ export default function EditorPage() {
     const state = EditorState.create({
       doc: '',
       extensions: [
-        basicSetup,
+        editorSetup,
         // Cross-file checks (\ref/\cite against the whole project) are done by projectReferenceLinter below.
         latex({
           enableAutocomplete: false,
@@ -1995,7 +1996,7 @@ export default function EditorPage() {
         EditorView.lineWrapping,
         editorTheme,
         syntaxHighlighting(latexHighlight),
-        collabCompartment.of([]),
+        collabCompartment.of(ownUndo()),
         commentMarksField,
         commentClicks((id) => openThreadRef.current(id)),
         readOnlyCompartment.of(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
@@ -2011,7 +2012,7 @@ export default function EditorPage() {
         linter((view) => projectReferenceLinter(() => projectIndexRef.current, () => activePathRef.current)(view.state), { delay: 500 }),
         updateListener,
         keymapExtension,
-        // Ctrl/Cmd+Enter compiles. CodeMirror's default keymap (inside basicSetup, so ahead of keymapExtension) binds
+        // Ctrl/Cmd+Enter compiles. CodeMirror's default keymap (inside editorSetup, so ahead of keymapExtension) binds
         // the same key to "insert blank line", which is why this one is Prec.highest and handles the key itself.
         Prec.highest(keymap.of([
           { key: 'Mod-Enter', run: () => { void compileRef.current(); return true; } },
@@ -2046,6 +2047,7 @@ export default function EditorPage() {
 
   /** `fresh` skips the in-memory copy (after the server changed files behind the editor's back, e.g. a restore). */
   const openFile = async (filePath: string, fresh = false) => {
+    const switching = activePathRef.current !== filePath;
     setActivePath(filePath);
     activePathRef.current = filePath;
     setSelectedPath(filePath);
@@ -2072,6 +2074,7 @@ export default function EditorPage() {
       setIsDirty(false);
       if (!collabTextFile) {
         setEditorDoc(cached);
+        if (switching) forgetUndo();
       }
       return cached;
     }
@@ -2098,8 +2101,17 @@ export default function EditorPage() {
     setIsDirty(false);
     if (!collabTextFile) {
       setEditorDoc(data.content);
+      forgetUndo();
     }
     return data.content;
+  };
+
+  /** A newly opened file starts without undo steps: they would bring back the text of the file shown before it. */
+  const forgetUndo = () => {
+    const view = cmViewRef.current;
+    if (!view || collabActiveRef.current) return;
+    view.dispatch({ effects: collabCompartment.reconfigure([]) });
+    view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
   };
 
   const setEditorDoc = useCallback((value: string) => {
@@ -2674,7 +2686,7 @@ export default function EditorPage() {
           if (res.patches && res.patches.length > 0) {
             const nextPending = res.patches.map((patch) => ({
               filePath: patch.path,
-              original: files[patch.path] ?? '',
+              original: patch.original ?? files[patch.path] ?? '',
               proposed: patch.content,
               diff: patch.diff
             }));
@@ -3960,7 +3972,7 @@ export default function EditorPage() {
       if (!isChat && res.patches && res.patches.length > 0) {
         const nextPending = res.patches.map((patch) => ({
           filePath: patch.path,
-          original: files[patch.path] ?? '',
+          original: patch.original ?? files[patch.path] ?? '',
           proposed: patch.content,
           diff: patch.diff
         }));
@@ -4011,7 +4023,7 @@ export default function EditorPage() {
       if (res.patches && res.patches.length > 0) {
         const nextPending = res.patches.map((patch) => ({
           filePath: patch.path,
-          original: files[patch.path] ?? '',
+          original: patch.original ?? files[patch.path] ?? '',
           proposed: patch.content,
           diff: patch.diff
         }));
@@ -4025,52 +4037,54 @@ export default function EditorPage() {
     }
   };
 
-  /** What a proposal would write now: as proposed when the file is unchanged since, rebased when the change still applies
+  /** The text a proposal gives now: as proposed when the file is unchanged since, rebased when the change still applies
    * cleanly to the newer text, otherwise null (stale: never overwrite what changed meanwhile). */
-  const resolveProposal = async (item: PendingChange): Promise<{ current: string; text: string } | null> => {
-    let current = '';
+  const rebase = (item: PendingChange, current: string) =>
+    (current === item.original ? item.proposed : merge3(item.original, current, item.proposed));
+
+  /** Put one accepted change into its file; returns the file's new text, or null when it no longer applies. */
+  const applyChange = async (item: PendingChange): Promise<string | null> => {
     const view = cmViewRef.current;
-    if (item.filePath === activePath && view) {
-      current = view.state.doc.toString();
-    } else {
-      try {
-        current = (await getFile(projectId, item.filePath)).content ?? '';
-      } catch {
-        current = ''; // a file the proposal creates
+    // The file in the editor changes there, for one reason: Undo. In a live session that edit goes through the shared
+    // document, like the server does for every other file somebody has open.
+    if (view && item.filePath === activePathRef.current && !fileLoadingRef.current) {
+      const current = view.state.doc.toString();
+      const text = rebase(item, current);
+      if (text === null) return null;
+      const edit = minimalChange(current, text);
+      if (edit.from !== edit.to || edit.insert) {
+        // A step of its own, not joined with what was typed just before or after it.
+        collabDocRef.current?.undo.stopCapturing();
+        view.dispatch({ changes: edit, userEvent: 'input.ai', scrollIntoView: true, annotations: isolateHistory.of('full') });
+        collabDocRef.current?.undo.stopCapturing();
       }
+      return text;
     }
-    if (current === item.original) return { current, text: item.proposed };
-    const merged = merge3(item.original, current, item.proposed);
-    return merged === null ? null : { current, text: merged };
+    let current = item.original;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const text = rebase(item, current);
+      if (text === null) return null;
+      const res = await writeFileFrom(projectId, item.filePath, text, current);
+      if (res.written) return text;
+      current = res.content; // somebody changed it since: apply the proposal to their text instead
+    }
+    return null; // still being typed in
   };
 
   const applyPending = async (change?: PendingChange) => {
     const list = change ? [change] : pendingChanges;
     const done = new Set<string>();
     const stale = new Set<string>();
-    let wroteOtherFile = false;
     for (const item of list) {
-      const resolved = await resolveProposal(item);
-      if (!resolved) {
+      const text = await applyChange(item);
+      if (text === null) {
         stale.add(item.filePath);
         continue;
       }
-      const view = cmViewRef.current;
-      if (item.filePath === activePath && view) {
-        // One transaction through the editor: a single Undo reverts it, and in a live session it travels through the
-        // shared document instead of replacing the file underneath other people.
-        const edit = minimalChange(resolved.current, resolved.text);
-        if (edit.from !== edit.to || edit.insert) {
-          view.dispatch({ changes: edit, userEvent: 'input.ai', scrollIntoView: true });
-        }
-      } else {
-        await writeFile(projectId, item.filePath, resolved.text);
-        wroteOtherFile = true;
-      }
-      setFiles((prev) => ({ ...prev, [item.filePath]: resolved.text }));
+      setFiles((prev) => ({ ...prev, [item.filePath]: text }));
       done.add(item.filePath);
     }
-    if (wroteOtherFile) await refreshTree(true);
+    if ([...done].some((path) => path !== activePathRef.current)) await refreshTree(true); // it may have created files
     setPendingChanges((prev) =>
       prev.filter((item) => !done.has(item.filePath)).map((item) => (stale.has(item.filePath) ? { ...item, stale: true } : item))
     );
@@ -6153,7 +6167,7 @@ export default function EditorPage() {
                                             if (res.patches && res.patches.length > 0) {
                                               const nextPending = res.patches.map((patch) => ({
                                                 filePath: patch.path,
-                                                original: files[patch.path] ?? '',
+                                                original: patch.original ?? files[patch.path] ?? '',
                                                 proposed: patch.content,
                                                 diff: patch.diff
                                               }));
