@@ -75,6 +75,8 @@ import InviteLinks from './InviteLinks';
 import CommentsPanel from './CommentsPanel';
 import type { PendingComment } from './CommentsPanel';
 import { contextOf, locate } from './commentAnchor';
+import ShortcutDialog from './ShortcutDialog';
+import { DEFAULT_AI_KEY, savedShortcut, shortcutLabel } from './shortcut';
 import { commentClicks, commentGutter, commentMarksField, setCommentMarks } from './commentMarks';
 import { editorSetup, liveEditing, ownUndo } from './editorSetup';
 import {
@@ -151,6 +153,8 @@ type CompileEngine = 'pdflatex' | 'xelatex' | 'lualatex' | 'latexmk' | 'tectonic
 /** What this browser keeps for the editor. AI keys are not here: they are stored on the server (AiKeysForm). */
 type AppSettings = {
   compileEngine: CompileEngine;
+  /** Opens the Ask AI bar (shortcut.ts). */
+  aiKey: string;
 };
 
 const DEFAULT_TASKS = (t: (key: string) => string) => [
@@ -248,7 +252,8 @@ function fileIconClass(path: string) {
 
 const SETTINGS_KEY = 'openprism-settings-v1';
 const DEFAULT_SETTINGS: AppSettings = {
-  compileEngine: 'pdflatex'
+  compileEngine: 'pdflatex',
+  aiKey: DEFAULT_AI_KEY
 };
 
 const COLLAB_NAME_KEY = 'openprism-collab-name';
@@ -266,7 +271,7 @@ function loadSettings(): AppSettings {
       VALID_ENGINES.includes(engine as CompileEngine)
         ? (engine as CompileEngine)
         : DEFAULT_SETTINGS.compileEngine;
-    return { compileEngine };
+    return { compileEngine, aiKey: savedShortcut(parsed.aiKey) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -1377,6 +1382,7 @@ export default function EditorPage() {
   useUrlToken(projectId); // blobUrl() (figures, plots) reads it; this re-renders when it is minted or renewed
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [projectName, setProjectName] = useState('');
   /** The project's workspace provider, when the user's AI requests will use it (see the AI settings notice). */
   const [workspaceProvider, setWorkspaceProvider] = useState<{ model: string } | null>(null);
@@ -1579,6 +1585,8 @@ export default function EditorPage() {
   const collabColorRef = useRef<string>(pickCollabColor(collabName));
   const collabCompartment = useMemo(() => new Compartment(), []);
   const readOnlyCompartment = useMemo(() => new Compartment(), []);
+  const aiKeyCompartment = useMemo(() => new Compartment(), []);
+  const aiKeymap = (key: string) => Prec.highest(keymap.of([{ key, run: () => openAiBarRef.current() }]));
   const canWriteRef = useRef(false); // read when the editor view is (re)created
   // True while a clicked file is being fetched: the editor still shows the previous file, and keys typed into it
   // would be saved under the new file's name (#212).
@@ -1595,7 +1603,9 @@ export default function EditorPage() {
     cmViewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   };
 
-  const { compileEngine } = settings;
+  const { compileEngine, aiKey } = settings;
+  const aiKeyRef = useRef(aiKey);
+  aiKeyRef.current = aiKey;
 
   useEffect(() => {
     persistSettings(settings);
@@ -2020,9 +2030,9 @@ export default function EditorPage() {
         // the same key to "insert blank line", which is why this one is Prec.highest and handles the key itself.
         Prec.highest(keymap.of([
           { key: 'Mod-Enter', run: () => { void compileRef.current(); return true; } },
-          { key: 'Mod-k', run: () => openAiBarRef.current() },
           { key: 'Mod-Alt-m', run: () => startCommentRef.current() }
-        ]))
+        ])),
+        aiKeyCompartment.of(aiKeymap(aiKeyRef.current))
       ]
     });
 
@@ -4116,6 +4126,11 @@ export default function EditorPage() {
     aiAbortRef.current?.abort(); // leaving the editor ends the polling
   }, []);
 
+  useEffect(() => {
+    cmViewRef.current?.dispatch({ effects: aiKeyCompartment.reconfigure(aiKeymap(aiKey)) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiKey, aiKeyCompartment]);
+
   // People who cannot write (viewers, viewer links) get a read-only editor; the server drops their edits anyway.
   useEffect(() => {
     canWriteRef.current = canWrite;
@@ -4576,7 +4591,8 @@ export default function EditorPage() {
     { label: t('保存'), icon: 'save', kbd: 'Ctrl S', onSelect: () => void saveActiveFile() },
     { label: t('下载 PDF'), icon: 'download', disabled: !pdfUrl, onSelect: () => downloadPdf() },
     { label: t('Share…'), icon: 'share', onSelect: () => openRightTool('collab') },
-    { label: t('Project AI settings'), icon: 'settings', onSelect: () => setSettingsOpen(true) }
+    { label: t('Project AI settings'), icon: 'settings', onSelect: () => setSettingsOpen(true) },
+    ...(canWrite && !getInviteToken() ? [{ label: t('Ask AI shortcut…'), icon: 'wand', kbd: shortcutLabel(aiKey), onSelect: () => setShortcutOpen(true) } as MenuEntry] : [])
   ];
 
   const compileMenuItems = (): MenuEntry[] => [
@@ -4978,7 +4994,7 @@ export default function EditorPage() {
                   </Button>
                 )}
                 {canWrite && !getInviteToken() && (
-                  <Button variant="ghost" size="sm" icon="wand" onClick={() => openAiBarRef.current()} aria-label={t('Ask AI')} title={`${t('Ask AI')} (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}K)`}>
+                  <Button variant="ghost" size="sm" icon="wand" onClick={() => openAiBarRef.current()} aria-label={t('Ask AI')} title={`${t('Ask AI')} (${shortcutLabel(aiKey)})`}>
                     <span className="ed-toolbar-label">{t('Ask AI')}</span>
                   </Button>
                 )}
@@ -6338,6 +6354,17 @@ export default function EditorPage() {
             { type: 'sep' },
             { label: t('删除'), icon: 'trash', danger: true, onSelect: () => void handleDeleteFile() }
           ]}
+        />
+      )}
+      {shortcutOpen && (
+        <ShortcutDialog
+          value={aiKey}
+          onClose={() => setShortcutOpen(false)}
+          onSave={(key) => {
+            setSettings((prev) => ({ ...prev, aiKey: key }));
+            setShortcutOpen(false);
+            cmViewRef.current?.focus();
+          }}
         />
       )}
       {settingsOpen && (

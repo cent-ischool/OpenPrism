@@ -83,6 +83,50 @@ test('Ctrl+K, the toolbar button and the Insert menu open the bar; Esc closes it
   await expect(barInput(page)).toBeFocused();
 });
 
+test('the shortcut can be changed, refuses keys already in use, and survives a reload', async ({ page }) => {
+  const session = await newAccount('ai');
+  const id = await newProject(session, 'Paper', { 'main.tex': doc('Hello') });
+  await openEditor(page, session, id);
+  const openDialog = async () => {
+    await page.locator('.op-crumb').last().click();
+    await page.getByRole('menuitem', { name: /Ask AI shortcut/ }).click();
+  };
+  const field = page.getByLabel('Press the new shortcut');
+
+  await openDialog();
+  await expect(field).toHaveValue('Ctrl+K');
+  await field.press('Control+f');
+  await expect(page.getByText('Ctrl+F already does something in the editor.')).toBeVisible();
+  await field.press('j');
+  await expect(page.getByText('Hold Ctrl, Cmd or Alt together with the key.')).toBeVisible();
+  await expect(field).toHaveValue('Ctrl+K');
+  await field.press('Control+Shift+A');
+  await expect(field).toHaveValue('Ctrl+Shift+A');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+
+  for (const reload of [false, true]) {
+    if (reload) {
+      await page.reload();
+      await expect(page.locator('.cm-content')).toContainText('Hello');
+    }
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+k');
+    await expect(bar(page)).toBeHidden();
+    await page.keyboard.press('Control+Shift+A');
+    await expect(barInput(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(bar(page)).toBeHidden();
+  }
+  await expect(page.locator('.cm-content')).toContainText('Hello'); // none of it was typed into the document
+
+  await openDialog();
+  await page.getByRole('button', { name: 'Reset to Ctrl+K' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+k');
+  await expect(bar(page)).toBeVisible();
+});
+
 test('the request carries the caret, selection and main file; accepting is one undo step and rejecting changes nothing', async ({ page }) => {
   const session = await newAccount('ai');
   const original = doc('First line.', 'Second line.');
