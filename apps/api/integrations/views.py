@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from accounts.viewas import viewing
-from collab.views import flush_room, live_room
+from collab.views import flush_room
 from common import ratelimit
 from django.conf import settings
 from projects import files
@@ -131,31 +131,11 @@ def _bib_file(project, requested):
     return bibs[0] if len(bibs) == 1 else 'references.bib'
 
 
-@api_view(['POST'])
-def zotero_add(request, pk):
-    """Append Zotero items to a project's .bib. Never rewrites existing text; items added earlier are recognised by the
-    `% zotero: <library>:<key>` comment above their entry and reported as skipped (with their current cite key)."""
-    project = get_project(request, pk, write=True)
-    b = request.data if isinstance(request.data, dict) else {}
-    keys = _item_keys(','.join(map(str, b.get('keys') or [])) if isinstance(b.get('keys'), list) else '')
-    if not keys:
-        return Response({'ok': False, 'error': 'Choose at least one reference.'})
-    library = str(b.get('library') or '')
-    try:
-        bib_path = _bib_file(project, b.get('bibFile'))
-        zid, api_key = zotero.get_zotero_key(request.user)
-        prefix = zotero.library_prefix(api_key, zid, library)
-        style = 'biblatex' if any(BIBLATEX_RE.search(c) for c in project.files.filter(
-            kind=ProjectFile.TEXT, path__endswith='.tex').values_list('content', flat=True)) else 'bibtex'
-        if not flush_room(project, bib_path):  # the live document may hold edits the database has not seen yet
-            return Response({'ok': False, 'error': 'Timed out waiting for the collaboration server to save.'})
-        try:
-            current = files.read_text(project, bib_path)
-        except files.FileNotFound:
-            current = ''
-        got = zotero.bibtex_for(api_key, prefix, keys, style)
-    except (zotero.ZoteroError, InvalidPath) as exc:
-        return Response({'ok': False, 'error': str(exc)})
+ADD_ATTEMPTS = 5
+
+
+def _with_entries(current, library, keys, got):
+    """`current` (a .bib) with the entries of `keys` that it does not have yet appended: (text, added, skipped, refused)."""
     marked, taken = bibtex.existing(current)
     added, skipped, refused, chunks = [], [], [], []
     for k in keys:
@@ -176,17 +156,45 @@ def zotero_add(request, pk):
         taken.add(cite)
         chunks.append(f'{bibtex.marker(library, k)}\n{entry}\n')
         added.append({'zoteroKey': k, 'citeKey': cite})
-    text = '\n'.join(chunks)
-    applied = False
-    if text:
-        if live_room(project, bib_path):
-            pass  # a REST write would be overwritten by the live document: the editor appends `text` itself
-        else:
-            sep = '' if not current or current.endswith('\n\n') else ('\n' if current.endswith('\n') else '\n\n')
-            files.write_text(project, bib_path, current + sep + text)
-            applied = True
-    return Response({'ok': True, 'file': bib_path, 'added': added, 'skipped': skipped, 'refused': refused,
-                     'applied': applied, 'text': text if not applied else ''})
+    sep = '' if not current or current.endswith('\n\n') else ('\n' if current.endswith('\n') else '\n\n')
+    return current + sep + '\n'.join(chunks), added, skipped, refused
+
+
+@api_view(['POST'])
+def zotero_add(request, pk):
+    """Append Zotero items to a project's .bib. Never rewrites existing text; items added earlier are recognised by the
+    `% zotero: <library>:<key>` comment above their entry and reported as skipped (with their current cite key)."""
+    project = get_project(request, pk, write=True)
+    b = request.data if isinstance(request.data, dict) else {}
+    keys = _item_keys(','.join(map(str, b.get('keys') or [])) if isinstance(b.get('keys'), list) else '')
+    if not keys:
+        return Response({'ok': False, 'error': 'Choose at least one reference.'})
+    library = str(b.get('library') or '')
+    try:
+        bib_path = _bib_file(project, b.get('bibFile'))
+        zid, api_key = zotero.get_zotero_key(request.user)
+        prefix = zotero.library_prefix(api_key, zid, library)
+        style = 'biblatex' if any(BIBLATEX_RE.search(c) for c in project.files.filter(
+            kind=ProjectFile.TEXT, path__endswith='.tex').values_list('content', flat=True)) else 'bibtex'
+        got = zotero.bibtex_for(api_key, prefix, keys, style)
+        if not flush_room(project, bib_path):  # the live document may hold edits the database has not seen yet
+            return Response({'ok': False, 'error': 'Timed out waiting for the collaboration server to save.'})
+        try:
+            current = files.read_text(project, bib_path)
+        except files.FileNotFound:
+            current = ''
+    except (zotero.ZoteroError, InvalidPath) as exc:
+        return Response({'ok': False, 'error': str(exc)})
+    for _ in range(ADD_ATTEMPTS):
+        text, added, skipped, refused = _with_entries(current, library, keys, got)
+        try:
+            if added:
+                files.write_text(project, bib_path, text, base=current)
+        except files.FileChanged as exc:  # someone else wrote it just now: add to what they wrote
+            current = exc.content
+            continue
+        return Response({'ok': True, 'file': bib_path, 'added': added, 'skipped': skipped, 'refused': refused})
+    return Response({'ok': False, 'error': f'{bib_path} keeps changing. Try again in a moment.'})
 
 
 # ---- workspace LLM provider -----------------------------------------------------------------------------------------

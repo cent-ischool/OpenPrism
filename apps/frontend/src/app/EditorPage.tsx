@@ -55,7 +55,7 @@ import {
   flushCollabFile,
   setCollabServer
 } from '../api/client';
-import type { ArxivPaper, CommentThreadMeta, PdfFocus, RestoreVersionResult } from '../api/client';
+import type { ArxivPaper, CommentThreadMeta, PdfFocus } from '../api/client';
 import { ensureUrlToken, getInviteToken } from '../api/auth';
 import { useUrlToken } from '../api/useUrlToken';
 import { createTwoFilesPatch } from 'diff';
@@ -1805,58 +1805,40 @@ export default function EditorPage() {
     }
   };
 
-  /**
-   * Restore a version. A REST write behind an open live room is overwritten by the room's next save, so this tab leaves
-   * its own room first (the server drops idle rooms); other people's open files make the server answer 409. Afterwards
-   * the editor reloads from the server and rejoins.
-   */
-  const restoreVersionInEditor = async (version: { id: string; number: number }): Promise<RestoreVersionResult> => {
-    const wasLive = collabEnabled && collabActiveRef.current;
-    if (wasLive) {
-      await flushCollabFile(projectId, activePath).catch(() => undefined);
-      setCollabEnabled(false);
-      await new Promise((resolve) => setTimeout(resolve, 500)); // let the socket close reach the server
-    }
-    try {
-      const res = await restoreVersion(projectId, version.id);
-      if (res.ok && res.restored) {
-        if (showingVersion) setPdfUrl(showingVersion.backUrl);
-        setFiles({});
-        const items = await refreshTree(true, true); // opens the main file itself if the open one no longer exists
-        if (activePath && items.some((item) => item.path === activePath)) await openFile(activePath, true).catch(() => undefined);
-        setVersionsRefresh((n) => n + 1);
-        setStatus(t('Restored version #{{from}} as version #{{n}}', { from: version.number, n: res.versionNumber }));
-      }
-      return res;
-    } finally {
-      if (wasLive) setCollabEnabled(true);
-    }
+  /** Restore a version. An open live file gets the restored text as an edit (or closes, if the version does not have it). */
+  const restoreVersionInEditor = async (version: { id: string; number: number }): Promise<void> => {
+    const res = await restoreVersion(projectId, version.id);
+    if (!res.restored) return;
+    if (showingVersion) setPdfUrl(showingVersion.backUrl);
+    setFiles({});
+    const items = await refreshTree(true, true); // opens the main file itself if the open one no longer exists
+    if (activePath && items.some((item) => item.path === activePath)) await reloadOpenFile(activePath);
+    setVersionsRefresh((n) => n + 1);
+    setStatus(t('Restored version #{{from}} as version #{{n}}', { from: version.number, n: res.versionNumber }));
   };
 
-  /** Restore one file from a version. Only this tab's own room for that file needs leaving (see restoreVersionInEditor). */
-  const restoreFileInEditor = async (version: { id: string; number: number }, path: string): Promise<RestoreVersionResult> => {
-    const wasLive = collabEnabled && collabActiveRef.current && activePath === path;
-    if (wasLive) {
-      await flushCollabFile(projectId, activePath).catch(() => undefined);
-      setCollabEnabled(false);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    try {
-      const res = await restoreVersionFile(projectId, version.id, path);
-      if (res.ok && res.restored) {
-        setFiles((prev) => {
-          const next = { ...prev };
-          delete next[path];
-          return next;
-        });
-        await refreshTree(true, true);
-        if (activePath === path) await openFile(path, true).catch(() => undefined);
-        setStatus(t('Restored {{path}} from version #{{n}}', { path, n: version.number }));
-      }
-      return res;
-    } finally {
-      if (wasLive) setCollabEnabled(true);
-    }
+  /** Restore one file from a version. */
+  const restoreFileInEditor = async (version: { id: string; number: number }, path: string): Promise<void> => {
+    const res = await restoreVersionFile(projectId, version.id, path);
+    if (!res.restored) return;
+    await fileChangedOnServer(path);
+    setStatus(t('Restored {{path}} from version #{{n}}', { path, n: version.number }));
+  };
+
+  /** The server changed the file on screen. A live one was already updated through its shared document. */
+  const reloadOpenFile = async (path: string) => {
+    if (!collabActiveRef.current) await openFile(path, true).catch(() => undefined);
+  };
+
+  /** The server wrote `path`: forget the text kept of it, and show the new one if it is open. */
+  const fileChangedOnServer = async (path: string) => {
+    setFiles((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+    await refreshTree(true, true);
+    if (activePath === path) await reloadOpenFile(path);
   };
 
   const refreshTree = async (keepActive = true, fresh = false) => {
@@ -5802,16 +5784,10 @@ export default function EditorPage() {
                     <ZoteroPanel
                       projectId={projectId}
                       onInsertCite={(keys) => insertAtCursor(`\\cite{${keys.join(',')}}`)}
-                      onAppendLive={async (file, text) => {
-                        const live = collabDocRef.current;
-                        if (!collabActiveRef.current || !live || file !== activePath) return false;
-                        live.doc.transact(() => live.text.insert(live.text.length, `${live.text.toString().endsWith('\n') ? '' : '\n'}\n${text}`));
-                        return true;
+                      beforeAdd={async () => {
+                        if (isDirty && !collabActiveRef.current) await saveActiveFile({ silent: true }); // or its autosave would undo the add
                       }}
-                      onFileChanged={(file) => {
-                        void refreshTree();
-                        if (file === activePath) void openFile(file);
-                      }}
+                      onFileChanged={(file) => void fileChangedOnServer(file)}
                     />
                   </div>
                 </div>

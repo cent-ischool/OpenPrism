@@ -272,8 +272,6 @@ class Room:
                         await self.flush()  # finds the file renamed or deleted, and closes the room
                     elif kind == coord.KIND_REVOKE:
                         self._drop_invite(payload.decode())
-                    elif kind == coord.KIND_EVICT and not self.conns and not self._closing:
-                        asyncio.ensure_future(self.shutdown())  # idle room: flush, leave, and forget this file's text
                 except Exception:
                     log.exception('bad collab message for %s', self.key)
         except asyncio.CancelledError:

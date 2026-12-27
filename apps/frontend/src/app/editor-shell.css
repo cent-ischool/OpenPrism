@@ -301,7 +301,6 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
 .version-log-text { margin: 0; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6; color: var(--text-2); }
 .version-compare-restore { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .version-restore ul { margin: var(--sp-2) 0; padding-left: var(--sp-5); }
-.version-restore-blocked { margin-top: var(--sp-3); }
 @media (max-width: 640px) {
   .version-compare-body { grid-template-columns: minmax(0, 1fr); }
   .version-compare-files { max-height: 160px; }

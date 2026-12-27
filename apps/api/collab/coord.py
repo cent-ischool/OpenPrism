@@ -2,7 +2,7 @@
 import hashlib
 import time
 
-KIND_UPDATE, KIND_AWARENESS, KIND_FLUSH, KIND_SYNC, KIND_EVICT = b'U', b'A', b'F', b'S', b'E'
+KIND_UPDATE, KIND_AWARENESS, KIND_FLUSH, KIND_SYNC = b'U', b'A', b'F', b'S'
 KIND_CLOSE = b'C'  # the file was renamed or deleted: flush now (the flush finds out which) and close
 KIND_REVOKE = b'R'  # on a project channel: payload is a revoked invite's id; its live connections are closed
 ORIGIN_LEN = 16

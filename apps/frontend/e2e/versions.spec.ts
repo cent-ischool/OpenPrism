@@ -445,20 +445,25 @@ test('a viewer cannot restore', async ({ page }) => {
   await expect(page.getByTestId('version-restore')).toHaveCount(0);
 });
 
-test('restore is refused while someone else has the file open, and works once they leave', async ({ page, browser }) => {
+test('a restore reaches someone who has the files open, and closes a file it removes', async ({ page, browser }) => {
   const session = await newAccount('ver');
   const id = await twoVersions(session);
   const invite = await (await fetch(`${base()}/api/projects/${id}/collab/invite`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${session.access}` }, body: JSON.stringify({ role: 'editor' })
   })).json() as { token: string };
-
-  // A guest joins live and has main.tex open.
-  const guestContext = await browser.newContext();
-  const guest = await guestContext.newPage();
-  await guest.goto(`/collab?token=${encodeURIComponent(invite.token)}`);
-  await guest.waitForSelector('.cm-editor');
+  const join = async () => { // guests are live from the start
+    const context = await browser.newContext();
+    const guest = await context.newPage();
+    await guest.goto(`/collab?token=${encodeURIComponent(invite.token)}`);
+    await guest.waitForSelector('.cm-editor');
+    await expect(guest.locator('.cm-content')).toContainText('Betadoc');
+    return guest;
+  };
+  const [inMain, inExtra] = [await join(), await join()];
+  await inExtra.locator('.tree-label', { hasText: 'extra.tex' }).first().click();
+  await expect(inExtra.locator('.cm-content')).not.toContainText('Betadoc');
   await expect.poll(async () => {
-    const res = await (await fetch(`${base()}/api/projects/${id}/collab/status?path=main.tex`, { headers: { authorization: `Bearer ${session.access}` } })).json() as { diagnostics: { conns: number } | null };
+    const res = await (await fetch(`${base()}/api/projects/${id}/collab/status?path=extra.tex`, { headers: { authorization: `Bearer ${session.access}` } })).json() as { diagnostics: { conns: number } | null };
     return res.diagnostics?.conns ?? 0;
   }, { timeout: 20_000 }).toBeGreaterThan(0);
 
@@ -467,15 +472,18 @@ test('restore is refused while someone else has the file open, and works once th
   await rows(page).nth(1).click();
   await page.getByTestId('version-restore').click();
   await page.getByTestId('version-restore-confirm').click();
-  const blocked = page.getByTestId('version-restore-blocked');
-  await expect(blocked).toContainText('main.tex');
-  await expect(blocked).toContainText('open');
-  await expect(rows(page)).toHaveCount(2); // nothing was restored
-
-  await guestContext.close();
-  await page.waitForTimeout(1000); // the server notices the closed socket
-  await page.getByTestId('version-restore-confirm').click(); // "Try again"
   await expect(page.getByTestId('version-restore-modal')).toHaveCount(0);
   await expect(rows(page)).toHaveCount(3);
   await expect(page.locator('.cm-content')).toContainText('Alphadoc');
+
+  await expect(inMain.locator('.cm-content')).toContainText('Alphadoc');
+  await expect(inMain.locator('.cm-content')).not.toContainText('Betadoc');
+  await expect(inExtra.locator('.cm-content')).toContainText('Alphadoc'); // its file is gone: the main file opens
+  await expect(inExtra.locator('.tree-label', { hasText: 'extra.tex' })).toHaveCount(0);
+
+  await typeAtEnd(inMain, '% typed after the restore');
+  await expect.poll(async () => (await (await fetch(`${base()}/api/projects/${id}/file?path=main.tex`, { headers: { authorization: `Bearer ${session.access}` } })).json() as { content: string }).content)
+    .toMatch(/Alphadoc[\s\S]*typed after the restore/);
+  await inMain.context().close();
+  await inExtra.context().close();
 });
