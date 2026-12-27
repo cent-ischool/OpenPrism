@@ -1352,8 +1352,10 @@ body {
 
 .split-diff {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* As tall as its rows, or as the room its container leaves (a flex column that may shrink it); then the columns scroll. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
+  min-height: 0;
   border: 1px solid color-mix(in srgb, var(--text-3) 30%, transparent);
   border-radius: 12px;
   background: var(--surface);
@@ -1361,14 +1363,41 @@ body {
   overflow: hidden;
 }
 
+/* Two columns need about this much room to show code; below it, before goes above after. */
+.split-diff-box {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+@container (max-width: 480px) {
+  .split-diff {
+    grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  /* The other side's rows only keep two columns level. */
+  .split-row.is-blank {
+    display: none;
+  }
+}
+
 .split-column {
   display: flex;
   flex-direction: column;
-  max-height: 240px;
+  min-height: 0;
   overflow: auto;
 }
 
+.split-row,
 .split-header {
+  flex: none;
+}
+
+.split-header {
+  position: sticky;
+  top: 0;
   padding: 8px 12px;
   font-size: 11px;
   font-weight: 600;
@@ -1380,7 +1409,7 @@ body {
 
 .split-row {
   display: grid;
-  grid-template-columns: 40px 1fr;
+  grid-template-columns: 40px minmax(0, 1fr);
   gap: 8px;
   padding: 4px 10px;
   font-family: var(--font-mono);
@@ -1403,11 +1432,7 @@ body {
 
 .line-text {
   white-space: pre-wrap;
-}
-
-.diff-modal-body {
-  padding: 12px;
-  height: 100%;
+  overflow-wrap: anywhere;
 }
 
 .select {

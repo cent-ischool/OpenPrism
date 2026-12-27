@@ -4418,13 +4418,16 @@ export default function EditorPage() {
   useEffect(() => {
     const mqRight = window.matchMedia(NARROW_RIGHT_QUERY);
     const mqLeft = window.matchMedia(NARROW_LEFT_QUERY);
+    // A dialog opened from a panel (Compare, a version's log, ...) belongs to it and would close with it, in the middle of
+    // what the person is doing (#141): then the panel stays, behind the dialog.
+    const dialogOpen = () => document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
     const onRight = () => {
       setNarrowRight(mqRight.matches);
-      if (mqRight.matches) setRightOpen(false);
+      if (mqRight.matches && !dialogOpen()) setRightOpen(false);
     };
     const onLeft = () => {
       setNarrowLeft(mqLeft.matches);
-      if (mqLeft.matches) setLeftOpen(false);
+      if (mqLeft.matches && !dialogOpen()) setLeftOpen(false);
     };
     mqRight.addEventListener('change', onRight);
     mqLeft.addEventListener('change', onLeft);
@@ -6423,10 +6426,8 @@ export default function EditorPage() {
         </Modal>
       )}
       {diffFocus && (
-        <Modal title={`${t('Diff')} · ${diffFocus.filePath}`} size="xl" closeLabel={t('关闭')} onClose={() => setDiffFocus(null)}>
-          <div className="diff-modal-body">
-            <SplitDiffView rows={buildSplitDiff(diffFocus.original, diffFocus.proposed)} />
-          </div>
+        <Modal title={`${t('Diff')} · ${diffFocus.filePath}`} size="full" closeLabel={t('关闭')} onClose={() => setDiffFocus(null)}>
+          <SplitDiffView rows={buildSplitDiff(diffFocus.original, diffFocus.proposed)} />
         </Modal>
       )}
     </div>

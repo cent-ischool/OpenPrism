@@ -386,7 +386,8 @@ export interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'md' | 'lg' | 'xl';
+  /** `full` is as wide as the window (up to a maximum); its body is a column whose children may shrink, so they scroll, not it. */
+  size?: 'md' | 'lg' | 'xl' | 'full';
   closeLabel?: string;
 }
 

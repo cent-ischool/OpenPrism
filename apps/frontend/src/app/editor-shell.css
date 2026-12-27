@@ -106,6 +106,9 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
 .ed-app .pdf-toolbar .toolbar-group { display: flex; align-items: center; gap: 2px; }
 .ed-app .zoom-label { min-width: 44px; text-align: center; font-size: var(--fs-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
 .ed-app .diff-panel, .ed-app .toc-panel { margin: var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface); }
+/* The cards share the preview's height; with several, each keeps enough to read and the panel scrolls. */
+.ed-app .diff-panel { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.ed-app .diff-item { flex: 0 1 auto; min-height: min(320px, 100%); }
 .ed-app .log-panel { padding: var(--sp-3); background: var(--surface); }
 .ed-app .log-title { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-weight: var(--fw-semibold); margin-bottom: var(--sp-2); }
 .ed-app .log-panel .log-content { font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6; color: var(--text-2); }
@@ -229,7 +232,6 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
 .ed-settings .field label { font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: 0; text-transform: none; color: var(--text-2); }
 .ed-settings .muted { font-size: var(--fs-xs); color: var(--text-3); }
 .op-modal .field label { font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: 0; text-transform: none; color: var(--text-2); }
-.op-modal .diff-modal-body { max-height: 70vh; overflow: auto; }
 
 /* ---------- status bar ---------- */
 .ed-statusbar {
@@ -271,24 +273,27 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
   display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-3);
   background: var(--accent-soft); border-bottom: 1px solid var(--border); color: var(--text); font-size: var(--fs-sm);
 }
-.version-compare { display: flex; flex-direction: column; gap: var(--sp-3); min-height: 60vh; }
+.version-compare { display: flex; flex-direction: column; gap: var(--sp-3); flex: 1 1 auto; min-height: 60vh; }
 .version-compare > .op-seg { align-self: flex-start; }
 .version-compare-pickers { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; }
 .version-compare-pickers .op-field { min-width: 160px; flex: 1 1 160px; }
-.version-compare-body { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: var(--sp-3); min-height: 0; flex: 1; }
-.version-compare-files { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 60vh; overflow: auto; }
+.version-compare-body { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--sp-3); min-height: 0; flex: 1; }
+.version-compare-files { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; overflow: auto; }
 .version-compare-path { overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.version-compare-diff { min-width: 0; max-height: 60vh; overflow: auto; }
-.pdf-compare { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.version-compare-diff { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pdf-compare { display: flex; flex-direction: column; gap: var(--sp-2); flex: 1 1 auto; min-width: 0; min-height: 0; }
 .pdf-compare-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.pdf-compare-strip { display: flex; flex-wrap: wrap; gap: 4px; }
+.pdf-compare-strip { display: flex; flex-wrap: wrap; gap: 4px; flex: none; max-height: 96px; overflow: auto; padding: 3px; /* room for the outline */ }
+.pdf-compare-legend { display: flex; gap: var(--sp-3); }
+.pdf-compare-legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: var(--sp-1); border: 2px solid var(--danger); vertical-align: -2px; }
+.pdf-compare-legend .is-added::before { border-color: var(--success); background: var(--success); }
 .pdf-compare-chip { min-width: 28px; padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--surface); color: var(--text-2); font-size: var(--fs-xs); cursor: pointer; }
 .pdf-compare-chip.is-changed { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); font-weight: var(--fw-semibold); }
 .pdf-compare-chip[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pdf-compare-rows { max-height: 58vh; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
+.pdf-compare-rows { flex: 0 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
 .pdf-compare-row { display: grid; gap: var(--sp-2); scroll-margin-top: var(--sp-2); }
 .pdf-compare-rows.is-side .pdf-compare-row { grid-template-columns: 1fr 1fr; }
-.pdf-compare-row img { display: block; width: 100%; height: auto; border: 1px solid var(--border); background: var(--surface); }
+.pdf-compare-row img { display: block; width: 100%; max-width: 900px; margin: 0 auto; height: auto; border: 1px solid var(--border); background: var(--surface); }
 .pdf-compare-row[data-changed="true"] img { border-color: var(--danger); }
 .pdf-compare-head { position: sticky; top: calc(-1 * var(--sp-2)); z-index: 1; padding: var(--sp-1) 0; background: var(--surface-2); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
 .pdf-compare-none { display: grid; place-items: center; min-height: 120px; border: 1px dashed var(--border); color: var(--text-3); font-size: var(--fs-xs); }
@@ -302,10 +307,9 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
 .version-compare-restore { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .version-restore ul { margin: var(--sp-2) 0; padding-left: var(--sp-5); }
 @media (max-width: 640px) {
-  .version-compare-body { grid-template-columns: minmax(0, 1fr); }
-  .version-compare-files { max-height: 160px; }
+  .version-compare-body { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .version-compare-files { max-height: 120px; }
 }
-.version-compare-diff .split-column { max-height: 56vh; } /* the compare dialog has room for more than the 240px a patch preview gets */
 
 /* In-place AI request bar (AiCommandBar), floating over the top of the editor. */
 .ai-bar {

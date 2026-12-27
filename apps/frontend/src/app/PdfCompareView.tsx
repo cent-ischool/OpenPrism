@@ -4,7 +4,8 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { fetchVersionPdf } from '../api/client';
 import type { ProjectVersionMeta } from '../api/client';
 import { Button, FieldError, SegmentedControl } from '@design';
-import { MAX_COMPARE_PAGES, cssColorToRgb, diffPages, imageUrl, openPdf, renderPage } from './pdfCompare';
+import { diffPages } from './pageDiff';
+import { MAX_COMPARE_PAGES, cssColorToRgb, imageUrl, openPdf, renderPage } from './pdfCompare';
 
 interface PdfCompareViewProps {
   projectId: string;
@@ -23,8 +24,8 @@ interface ComparedPage {
   changed: boolean;
 }
 
-/** Pages are rendered at this width; the images scale down to the dialog. */
-const RENDER_WIDTH = 700;
+/** Pages are rendered at this width; the images scale down to the dialog, never up (`.pdf-compare-row img`). */
+const RENDER_WIDTH = 900;
 
 export default function PdfCompareView({ projectId, from, to, currentPdf }: PdfCompareViewProps) {
   const { t } = useTranslation();
@@ -60,7 +61,9 @@ export default function PdfCompareView({ projectId, from, to, currentPdf }: PdfC
       urls.push(u);
       return u;
     };
-    const tint = cssColorToRgb(getComputedStyle(document.documentElement).getPropertyValue('--danger'), [200, 40, 40]);
+    const tokens = getComputedStyle(document.documentElement);
+    const added = cssColorToRgb(tokens.getPropertyValue('--success'), [30, 130, 70]);
+    const removed = cssColorToRgb(tokens.getPropertyValue('--danger'), [200, 40, 40]);
     (async () => {
       const [a, b] = await Promise.all([
         fetchVersionPdf(projectId, from.id).then((blob) => blob.arrayBuffer()),
@@ -75,7 +78,7 @@ export default function PdfCompareView({ projectId, from, to, currentPdf }: PdfC
       for (let n = 1; n <= Math.min(count, MAX_COMPARE_PAGES) && live; n += 1) {
         const [pa, pb] = [await renderPage(before, n, RENDER_WIDTH), await renderPage(after, n, RENDER_WIDTH)];
         if (!live) return;
-        const diff = diffPages(pa, pb, tint);
+        const diff = diffPages(pa, pb, added, removed);
         const page = { n, before: await url(pa), after: await url(pb), highlight: (await url(diff.highlight)) as string, changed: diff.changed };
         if (live) setPages((prev) => [...prev, page]);
       }
@@ -142,6 +145,12 @@ export default function PdfCompareView({ projectId, from, to, currentPdf }: PdfC
           </button>
         ))}
       </div>
+      {mode === 'highlight' && (
+        <div className="pdf-compare-legend muted" data-testid="pdf-compare-legend">
+          <span className="is-added">{t('added')}</span>
+          <span className="is-removed">{t('removed')}</span>
+        </div>
+      )}
       <div className={`pdf-compare-rows is-${mode}`} ref={rowsRef} data-testid="pdf-compare-rows">
         {mode === 'side' && pages.length > 0 && (
           <div className="pdf-compare-row pdf-compare-head">

@@ -362,11 +362,13 @@ button.op-badge { cursor: pointer; }
 }
 .op-modal.op-modal-lg { width: min(760px, 100%); }
 .op-modal.op-modal-xl { width: min(1100px, 100%); }
+.op-modal.op-modal-full { width: min(1600px, 100%); }
 .op-modal-header { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-5) var(--sp-5) var(--sp-3); }
 .op-modal-heading { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
 .op-modal-title { display: block; font-size: var(--fs-lg); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
 .op-modal-desc { display: block; color: var(--text-2); font-size: var(--fs-sm); }
 .op-modal-body { overflow: auto; padding: 0 var(--sp-5) var(--sp-4); display: grid; gap: var(--sp-4); align-content: start; }
+.op-modal-full > .op-modal-body { display: flex; flex-direction: column; }
 .op-modal-footer { display: flex; justify-content: flex-end; gap: var(--sp-2); padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 var(--r-lg) var(--r-lg); }
 @keyframes op-fade-in { from { opacity: 0; } }
 @keyframes op-modal-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
