@@ -404,15 +404,18 @@ fires: `deploy/monitoring/README.md`.
 ## Backups (v0.2.1, #127)
 
 `backup.enabled` adds a nightly CronJob that writes the database and every stored file to an S3 bucket on another host
-(`backup.s3.*`, Secret `openprism-backup`), prunes old runs, and mails superadmins when the last good one is too old. **It is
-off until the owner supplies that bucket.** Switching it on, the restore rehearsal and restoring production, step by step:
-`deploy/backup/README.md`.
+(`backup.s3.*`, Secret `openprism-backup`), prunes old runs, and mails superadmins when the last good one is too old. **On the
+cent cluster it is on, but as a proof of concept: the bucket is on the server that holds the data.** Switching it on,
+rehearsing a restore (`deploy/backup/rehearse.sh`) and restoring production, step by step: `deploy/backup/README.md`.
 
 ## Built-in templates
 
 The five built-in templates (`apps/api/builtin_templates/`) are part of the `api` image. The `migrate` Job runs `manage.py load_builtin_templates` right after `migrate` on every release, so a fresh database gets them and a changed built-in follows the release. It is idempotent and never changes user-uploaded templates. To reload by hand: `kubectl -n openprism exec deploy/api -- python manage.py load_builtin_templates`.
 
 ## Verified on the cluster
+
+- **Backup and restore** (#127, 2026-12-27): the scheduled run of 07:30 UTC succeeded, and `deploy/backup/rehearse.sh` restored
+  it into a namespace of its own: every file and stored key was there, every project opened, all row counts equal.
 
 - **Read-only root filesystem for the TeX worker** (#113, 2026-11-11, `worker-compile` v0.1.5): the container runs with
   `readOnlyRootFilesystem: true`, non-root uid 1000, all capabilities dropped; writing to `/` or `/etc` fails ("Read-only
@@ -441,7 +444,8 @@ checked on the cluster, in rough order of risk:
   The same cases run in `jobs/tests.py` (`HostileDocumentTests`, `ScrubbedEnvironmentTests`) under `worker-tex`; run them
   with `docker compose run --rm worker-tex python manage.py test jobs --noinput`.
 - **Nothing scrapes the metrics yet** (#126), so no alert reaches anyone: find out what the cluster runs, then `deploy/monitoring/README.md`.
-- **Backups** (#127) are off, and a restore has been rehearsed only in the devcontainer: both need a bucket on another host.
+- **Backups** (#127) are on the same server as the data until there is a bucket on another host, and the mail about an overdue
+  backup has not been seen to arrive.
 - **No NetworkPolicies** are installed: `worker-compile` has no network isolation (see the security model above).
 - **The app uses the object store's root S3 key** unless `OPENPRISM_S3_ACCESS_KEY` / `_SECRET_KEY` exist (see the
   bootstrap section); to change it, delete `openprism-app-creds`, add the secrets, re-run the bootstrap workflow and redeploy.

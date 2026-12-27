@@ -48,41 +48,29 @@ Make it private, encrypted at rest and, if the provider offers it, versioned: it
 
 **Rehearse a restore after switching backups on and then every few months.** A backup nobody has restored is a hope.
 
-## Restore into a scratch namespace (the rehearsal)
+## Rehearse a restore
 
-Production is not touched: the scratch namespace has its own database, role and bucket. Do **not** start the app there with
-production's `openprism-core`: its `REDIS_URL` is production's, and a second set of workers would take production's jobs.
+On a machine with `kubectl` access to the cluster, `python3` and `openssl`, from a checkout of this repository:
 
 ```bash
-export NAMESPACE=openprism-restore
-api=$(kubectl -n openprism get deploy api -o jsonpath='{.spec.template.spec.containers[0].image}')
-
-# 1. An empty database, role and bucket (root credentials as for the bootstrap; see bootstrap.sh for the variables).
-kubectl create namespace $NAMESPACE
-for s in ghcr-login-secret openprism-core openprism-backup; do
-  kubectl -n openprism get secret $s -o json \
-    | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | kubectl -n $NAMESPACE apply -f -
-done
-APP_DB_USER=openprism_restore APP_DB_NAME=openprism_restore S3_BUCKET=openprism-restore API_IMAGE=$api \
-  POSTGRES_HOST=… POSTGRES_USER=… POSTGRES_PASSWORD=… MINIO_HOST=… S3_ACCESS_KEY=… S3_SECRET_KEY=… \
-  deploy/bootstrap/bootstrap.sh
-
-# 2. Restore the newest backup ("latest", or a name from Admin > Backup runs).
-sed -e "s|__API_IMAGE__|$api|" -e "s|__BACKUP__|latest|" \
-    -e "s|__DB_HOST__|storage.cent-su.org|" -e "s|__DB_USER__|openprism_restore|" -e "s|__DB_NAME__|openprism_restore|g" \
-    -e "s|__S3_ENDPOINT__|http://storage.cent-su.org:9000|" -e "s|__S3_BUCKET__|openprism-restore|" \
-    -e "s|__BACKUP_ENDPOINT__|https://s3.example.edu|" -e "s|__BACKUP_BUCKET__|openprism-backup|" \
-    -e "s|__BACKUP_REGION__|us-east-1|" -e "s|__BACKUP_PREFIX__||" \
-    deploy/backup/restore-job.yaml | kubectl -n $NAMESPACE apply -f -
-kubectl -n $NAMESPACE logs -f job/openprism-restore
+deploy/backup/rehearse.sh            # the newest backup; or a name from Admin > Backup runs
 ```
 
-3. Success is the last line, `Restored …: every file the database names is there and every stored key can be read.` The job
-   checks the dump's checksum before it starts, loads it in one transaction (an error leaves the database empty), and
-   compares every file reference with the bucket. Compare a few counts with production as well (`projects_project`,
-   `accounts_user`, `projects_projectfile`).
-4. Clean up: `kubectl delete namespace openprism-restore`, and as Postgres root `DROP DATABASE openprism_restore; DROP ROLE
-   openprism_restore;`, and delete the bucket `openprism-restore`. Check each name twice.
+It takes about a minute with today's data and asks for nothing. It
+
+1. creates the namespace `openprism-rehearsal` with an empty Postgres, S3 store (Garage) and Redis of its own, so no
+   administrator login for the hosted services is needed and nothing is created on them;
+2. runs `restore-job.yaml`, the same job a real restore uses, with the image production runs. It checks the dump's checksum,
+   loads it in one transaction, and compares every file reference and every stored key;
+3. migrates the result to the running release, then opens every project through the API and downloads every file and PDF
+   (`rehearse.py`; it prints counts, never names or contents);
+4. prints the row counts next to production's. They differ by what happened since the backup;
+5. deletes the namespace, also after a failure (`KEEP=1` keeps it: it then holds production's data, so delete it yourself).
+
+The last line is `The rehearsal succeeded.` Production is only read. Its pull secret, the backup store's login and
+`CREDENTIAL_ENCRYPTION_KEY` are copied into the namespace and go with it. The rehearsal never uses production's
+`openprism-core` as a whole: its `REDIS_URL` is production's, and anything started with it would take production's jobs.
+Add a line to *Rehearsals* below.
 
 ## Restore production
 
@@ -97,7 +85,19 @@ Everything after the backup is lost, so first be sure the data cannot be saved a
    holds files newer than the backup, create a new one (e.g. `openprism-2`) and set `s3.bucket` to it in
    `deploy/argocd/apps/openprism.yaml`; the restore refuses a bucket with other files in it. If the server itself is gone,
    run the bootstrap against the new one instead (delete `openprism-app-creds` first).
-3. **Restore** with the job above in namespace `openprism`, database and user `openprism`, and that bucket.
+3. **Restore** with the job in namespace `openprism`, database and user `openprism`, and that bucket. The namespace has the
+   Secrets the job reads. Fill in the backup store as in `deploy/argocd/apps/openprism.yaml`:
+
+   ```bash
+   api=$(kubectl -n openprism get deploy api -o jsonpath='{.spec.template.spec.containers[0].image}')
+   sed -e "s|__API_IMAGE__|$api|" -e "s|__BACKUP__|latest|" \
+       -e "s|__DB_HOST__|storage.cent-su.org|" -e "s|__DB_USER__|openprism|" -e "s|__DB_NAME__|openprism|g" \
+       -e "s|__S3_ENDPOINT__|http://storage.cent-su.org:9000|" -e "s|__S3_BUCKET__|openprism-2|" \
+       -e "s|__BACKUP_ENDPOINT__|http://storage.cent-su.org:9000|" -e "s|__BACKUP_BUCKET__|openprism-backup|" \
+       -e "s|__BACKUP_REGION__|us-east-1|" -e "s|__BACKUP_PREFIX__||" \
+       deploy/backup/restore-job.yaml | kubectl -n openprism apply -f -
+   kubectl -n openprism logs -f job/openprism-restore
+   ```
 4. **Empty the app's Redis database** (index 3 only: `redis-cli -n 3 FLUSHDB`). It holds jobs and live-edit logs that
    belong to the lost state.
 5. **Start:** turn automatic sync on again and sync. The migrate job brings an older backup up to the running release.
@@ -119,4 +119,5 @@ docker compose exec -e S3_BUCKET=openprism-scratch -e DATABASE_URL=postgres://op
 
 | Date | Where | Backup | Result |
 |---|---|---|---|
-| 2026-12-26 | devcontainer, copy of the dev stack's data | 456,603 bytes of dump, 245 files (109 MB) | complete; projects, users, files and versions counted the same; no missing file or unreadable key. **Not yet done on the cluster.** |
+| 2026-12-26 | devcontainer, copy of the dev stack's data | 456,603 bytes of dump, 245 files (109 MB) | complete; projects, users, files and versions counted the same; no missing file or unreadable key |
+| 2026-12-27 | cent cluster, `rehearse.sh` | `20261227T073003Z` (the first scheduled one): 6,534,696 bytes of dump, 118 files (18 MB) | complete, restored in about 9 s; 5 projects opened, 69 files and 15 PDFs downloaded; all row counts equal to production's |
