@@ -86,7 +86,7 @@ class WorkspaceApiTests(ApiBase):
         self.assertEqual(self.c.patch(f'{self.base}/members/{mid}', {'role': 'Viewer'}, format='json').status_code, 200)
         self.assertEqual(self.roles()['m@example.com'], 'Viewer')
         self.assertEqual(self.c.patch(f'{self.base}/members/{mid}', {'role': 'superuser'}, format='json').status_code, 400)
-        self.assertEqual(self.c.patch(f'{self.base}/members/{self.user.id}', {'role': 'viewer'}, format='json').status_code, 403)  # owner
+        self.assertEqual(self.c.patch(f'{self.base}/members/{self.user.id}', {'role': 'viewer'}, format='json').status_code, 400)  # the only owner
         self.assertEqual(self.c.delete(f'{self.base}/members/{self.user.id}').status_code, 403)
         self.assertTrue(self.c.delete(f'{self.base}/members/{mid}').data['ok'])
         self.assertNotIn('m@example.com', self.roles())
@@ -97,6 +97,22 @@ class WorkspaceApiTests(ApiBase):
         self.assertTrue(self.c.delete(f'{self.base}/members/invite-p@example.com').data['ok'])
         self.assertNotIn('p@example.com', self.roles())
         self.assertEqual(self.c.delete(f'{self.base}/members/not-a-uuid').status_code, 404)
+
+    def test_an_owner_steps_down_while_another_remains(self):
+        second, other = self.member('second@example.com', 'editor')
+        mine, theirs = f'{self.base}/members/{self.user.id}', f'{self.base}/members/{second.id}'
+        patch = lambda client, url, role: client.patch(url, {'role': role}, format='json')
+        self.assertIn('only owner', patch(self.c, mine, 'editor').data['error'])
+        self.assertTrue(patch(self.c, theirs, 'owner').data['ok'])
+        self.assertEqual(patch(self.c, theirs, 'viewer').status_code, 403)     # nobody demotes another owner
+        self.assertEqual(self.c.delete(theirs).status_code, 403)
+        self.assertEqual(patch(self.c, mine, 'wizard').status_code, 400)
+        res = patch(self.c, mine, 'editor')
+        self.assertTrue(res.data['ok'])
+        self.assertEqual(self.roles(), {'owner@example.com': 'Editor', 'second@example.com': 'Owner'})
+        self.assertEqual(patch(self.c, mine, 'owner').status_code, 403)        # and cannot take it back
+        self.assertIn('only owner', patch(other, theirs, 'admin').data['error'])
+        self.assertTrue(patch(other, mine, 'owner').data['ok'])                # but can be given it again
 
     def test_admins_cannot_grant_or_touch_admin_rights(self):
         other_admin, _ = self.member('a2@example.com', 'admin')

@@ -194,8 +194,10 @@ function MembersSection({
   }, [w.id]);
 
   const roleOptions: SelectOption<WorkspaceRole>[] = ASSIGNABLE_ROLES.map((r) => ({ value: r, label: t(r) }));
-  // Owners may also make a member an owner (ownership is shared; owners cannot be demoted afterwards).
+  // Owners may also make a member an owner. Ownership is shared: an owner cannot demote another, only step down.
   const memberRoleOptions: SelectOption<WorkspaceRole>[] = ws.myRole() === 'Owner' ? [{ value: 'Owner', label: t('Owner') }, ...roleOptions] : roleOptions;
+
+  const ownerCount = w.members.filter((m) => m.role === 'Owner').length;
 
   const validateEmail = (value: string, required: boolean): string | null => {
     const v = value.trim();
@@ -287,6 +289,7 @@ function MembersSection({
               const u = ws.users[m.userId] || { id: m.userId, name: m.userId, email: '', color: undefined };
               const isMe = m.userId === ws.user.id;
               const locked = !admin || m.role === 'Owner' || isMe;
+              const canStepDown = isMe && !ws.viewing && ws.myRole() === 'Owner' && ownerCount > 1;
               return (
                 <tr key={m.userId}>
                   <td>
@@ -299,7 +302,20 @@ function MembersSection({
                     </div>
                   </td>
                   <td>
-                    {locked ? (
+                    {canStepDown ? (
+                      <Select<WorkspaceRole>
+                        size="sm"
+                        value="Owner"
+                        options={memberRoleOptions}
+                        ariaLabel={t('Your role')}
+                        onChange={(r) => r !== 'Owner' && onConfirm({
+                          title: t('Step down as owner?'),
+                          message: t('Your role in {{workspace}} becomes {{role}}. Only another owner can make you an owner again.', { workspace: w.name, role: t(r) }),
+                          confirmLabel: t('Step down'),
+                          onConfirm: () => ws.setMemberRole(m.userId, r).catch((err) => onStatus(err.message))
+                        })}
+                      />
+                    ) : locked ? (
                       <Badge tone={m.role === 'Owner' ? 'accent' : 'neutral'}>{t(m.role)}</Badge>
                     ) : (
                       <Select<WorkspaceRole>
@@ -310,7 +326,7 @@ function MembersSection({
                         onChange={(r) => r === 'Owner'
                           ? onConfirm({
                               title: t('Make {{name}} an owner?', { name: u.name }),
-                              message: t('Owners have full control of the workspace, and an owner cannot be changed back to another role. You stay an owner too.'),
+                              message: t('Owners have full control of the workspace, and only they can give up their own ownership. You stay an owner too.'),
                               confirmLabel: t('Make owner'),
                               onConfirm: () => ws.setMemberRole(m.userId, r).catch((err) => onStatus(err.message))
                             })

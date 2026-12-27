@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { newAccount, newProject, signIn } from './helpers';
+import { inviteMember, newAccount, newProject, newWorkspace, setActiveWorkspace, signIn } from './helpers';
 import type { Session } from './helpers';
 
 // Team workspaces through the UI: create one, add an existing account, change its role, remove it.
@@ -68,4 +68,32 @@ test('an owner creates a workspace, adds a member, makes them a viewer, then rem
   await expect(other.locator('.op-crumb').first()).toBeVisible();
   expect(await switcherNames(other)).not.toContain(name);
   await ctx.close();
+});
+
+test('an owner steps down once someone else is an owner too', async ({ page }) => {
+  const owner = await newAccount('ws-first');
+  const second = await newAccount('ws-second');
+  const ws = await newWorkspace(owner, 'Step Lab');
+  await inviteMember(owner, ws, second.user.email, 'editor');
+
+  await setActiveWorkspace(page, owner, ws);
+  await signIn(page, owner);
+  await page.goto('/projects?section=members');
+  const mine = page.locator('tr').filter({ hasText: owner.user.email });
+  const theirs = page.locator('tr').filter({ hasText: second.user.email });
+  await expect(theirs).toBeVisible();
+  await expect(mine.getByRole('button', { name: 'Your role' })).toHaveCount(0);  // the only owner
+
+  await theirs.getByRole('button', { name: /^Role for / }).click();
+  await page.getByRole('menuitemradio', { name: /^Owner/ }).click();
+  await page.getByRole('button', { name: 'Make owner' }).click();
+  await expect(theirs).toContainText('Owner');
+
+  await mine.getByRole('button', { name: 'Your role' }).click();
+  await page.getByRole('menuitemradio', { name: /^Editor/ }).click();
+  await page.getByRole('button', { name: 'Step down' }).click();
+  await expect(mine).toContainText('Editor');
+  await expect(mine.getByRole('button')).toHaveCount(0);    // an editor changes nobody's role
+  await expect(theirs.getByRole('button')).toHaveCount(0);
+  await expect(theirs).toContainText('Owner');
 });

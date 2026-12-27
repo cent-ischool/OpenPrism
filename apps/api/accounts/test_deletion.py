@@ -51,7 +51,7 @@ class DeleteAccountTests(ApiBase):
         self.assertEqual(client_for(admin).patch(f'/api/workspaces/{ws}/members/{other.id}', {'role': 'owner'}, format='json').status_code, 403)
         self.assertEqual(self.c.patch(f'/api/workspaces/{ws}/members/{other.id}', {'role': 'owner'}, format='json').status_code, 200)
         self.assertEqual(Membership.objects.get(workspace_id=ws, user=other).role, Membership.OWNER)
-        # and owners cannot be demoted afterwards
+        # and one owner cannot demote another
         self.assertEqual(self.c.patch(f'/api/workspaces/{ws}/members/{other.id}', {'role': 'viewer'}, format='json').status_code, 403)
 
         self.assertEqual(self.delete().data, {'ok': True})
