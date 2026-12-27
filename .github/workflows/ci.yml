@@ -139,9 +139,9 @@ jobs:
       - name: Check the deploy scripts
         run: |
           set -euo pipefail
-          for f in deploy/bootstrap/*.sh deploy/smoke-release.sh deploy/diagnose.sh deploy/seal-secrets.sh; do bash -n "$f"; echo "syntax ok: $f"; done
-          python3 -m py_compile deploy/bootstrap/s3-init.py && echo "syntax ok: s3-init.py"
-          shellcheck -S warning deploy/bootstrap/*.sh deploy/smoke-release.sh deploy/diagnose.sh deploy/seal-secrets.sh
+          for f in deploy/bootstrap/*.sh deploy/smoke-release.sh deploy/diagnose.sh deploy/seal-secrets.sh deploy/backup/rehearse.sh; do bash -n "$f"; echo "syntax ok: $f"; done
+          python3 -m py_compile deploy/bootstrap/s3-init.py deploy/backup/rehearse.py && echo "syntax ok: s3-init.py, rehearse.py"
+          shellcheck -S warning deploy/bootstrap/*.sh deploy/smoke-release.sh deploy/diagnose.sh deploy/seal-secrets.sh deploy/backup/rehearse.sh
 
   # Test selection (CF-287): which tests of the django suite (.agentforge/app.yaml `tests:`) the change needs.
   # Pull requests and task-branch pushes run the selected tests; pushes to the default branch, release/** and group/**
