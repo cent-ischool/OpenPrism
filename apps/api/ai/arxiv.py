@@ -65,6 +65,7 @@ def fetch_entry(arxiv_id):
 def build_bibtex(entry):
     if not entry:
         return ''
-    return (f"@article{{arxiv:{entry['arxivId']},\n  title={{{entry['title']}}},\n"
+    title = re.sub(r'(?<!\\)([&%#])', r'\\\1', entry['title'])  # plain text in arXiv's answer, special in LaTeX
+    return (f"@article{{arxiv:{entry['arxivId']},\n  title={{{title}}},\n"
             f"  author={{{' and '.join(entry['authors'])}}},\n"
             f"  journal={{arXiv preprint arXiv:{entry['arxivId']}}},\n  year={{{entry['year'] or '2024'}}}\n}}")
