@@ -12,6 +12,7 @@ from projects.paths import InvalidPath, safe_path
 
 from . import arxiv, llm
 from .i18n import t
+from .llm import Cancelled
 from .patches import PatchError, apply_patch, extract_path, make_patch
 
 MAX_STEPS = 15
@@ -63,7 +64,7 @@ def _llm_failure(lang, res):
     return {'ok': False, 'reply': t(lang, 'llm_error', error=res.get('error') or 'unknown error'), 'suggestion': ''}
 
 
-def chat_mode(p, cfg, lang):
+def chat_mode(p, cfg, lang, cancelled=None):
     history = [h for h in (p.get('history') or []) if isinstance(h, dict) and h.get('role') in ('user', 'assistant')
                and isinstance(h.get('content'), str)]
     system = ' '.join(['You are a helpful academic writing assistant.',
@@ -73,13 +74,13 @@ def chat_mode(p, cfg, lang):
         f"Selection (read-only):\n{p['selection']}" if p.get('selection') else '',
         '' if p.get('selection') else (f"Current File (read-only):\n{p['content']}" if p.get('content') else ''),
         f"Compile Log (read-only):\n{p['compileLog']}" if p.get('compileLog') else ''] if x)
-    res = llm.chat([{'role': 'system', 'content': system}, *history, {'role': 'user', 'content': user}], cfg)
+    res = llm.chat([{'role': 'system', 'content': system}, *history, {'role': 'user', 'content': user}], cfg, cancelled)
     if not res['ok']:
         return _llm_failure(lang, res)
     return {'ok': True, 'reply': res['content'], 'suggestion': ''}
 
 
-def direct_mode(p, cfg, lang):
+def direct_mode(p, cfg, lang, cancelled=None):
     task = p.get('task') or 'polish'
     if task == 'autocomplete':
         system = ' '.join(['You are an autocomplete engine for LaTeX.', 'Only return JSON with keys: reply, suggestion.',
@@ -94,7 +95,7 @@ def direct_mode(p, cfg, lang):
         f"User Prompt: {p['prompt']}" if p.get('prompt') else '',
         f"Selection:\n{p['selection']}" if p.get('selection') else '',
         '' if p.get('selection') else f"Full Content:\n{p.get('content') or ''}"] if x)
-    res = llm.chat([{'role': 'system', 'content': system}, {'role': 'user', 'content': user}], cfg)
+    res = llm.chat([{'role': 'system', 'content': system}, {'role': 'user', 'content': user}], cfg, cancelled)
     if not res['ok']:
         return _llm_failure(lang, res)
     try:
@@ -244,10 +245,6 @@ def _describe(name, args):
             'apply_patch': f'Editing {path or "a file"}'}.get(name, name.replace('_', ' ').capitalize())
 
 
-class Cancelled(Exception):
-    """The user cancelled the request: stop spending tokens and drop the result."""
-
-
 def tools_mode(p, project, cfg, lang, progress=None, cancelled=None):
     if project is None:
         return {'ok': False, 'reply': t(lang, 'missing_project_id_tools'), 'patches': []}
@@ -269,7 +266,7 @@ def tools_mode(p, project, cfg, lang, progress=None, cancelled=None):
             raise Cancelled()
         if progress:
             progress('Thinking…' if step == 0 else 'Thinking again…')
-        res = llm.chat_raw(messages, cfg, tools=TOOLS)
+        res = llm.chat_raw(messages, cfg, tools=TOOLS, cancelled=cancelled)
         if not res['ok']:
             return {'ok': False, 'reply': res['error'], 'patches': box.patches}
         message = res['message']
@@ -291,7 +288,7 @@ def tools_mode(p, project, cfg, lang, progress=None, cancelled=None):
 
 def run(p, project, cfg, lang, progress=None, cancelled=None):
     if (p.get('interaction') or 'agent') == 'chat':
-        return chat_mode(p, cfg, lang)
+        return chat_mode(p, cfg, lang, cancelled)
     if p.get('mode') == 'tools':
         return tools_mode(p, project, cfg, lang, progress, cancelled)
-    return direct_mode(p, cfg, lang)
+    return direct_mode(p, cfg, lang, cancelled)

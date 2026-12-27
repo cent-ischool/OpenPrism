@@ -434,7 +434,7 @@ export async function runAiJob<T>(
   }
 }
 
-/** Stop a running AI job: polling sees it failed (`cancelled`) and the worker stops before its next step. */
+/** Stop a running AI job: polling sees it failed (`cancelled`) and the worker drops the model call it is in. */
 export function cancelJob(jobId: string) {
   return request<{ ok: boolean; status: string }>(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
 }

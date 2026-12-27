@@ -11,6 +11,7 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.response import Response
 
 from common.uploads import PathMultiPartParser
+from jobs import cancel
 from jobs.models import Job
 from jobs.tasks import ACTIVE
 from projects import storage
@@ -49,11 +50,14 @@ def run_job(request, job_type, params, paid, project=None, job_id=None, charged=
     """`paid` is usage.resolve()'s (public, secrets, source); the job is charged to it (policy, daily limits) first,
     unless the view already did (`charged`)."""
     public, secrets, source = paid
-    if not charged:
+    if not charged and not (job_id and cancel.requested(request.user.id, job_id)):  # cancelled already: it will not run
         usage.charge(request, source, project.workspace if project else None, paid=paid)
     params = {**params, 'llmConfig': public, 'keySource': source}
     job = Job.objects.create(id=job_id or uuid.uuid4(), type=job_type, user=request.user, project=project, params=params)
-    run_ai_job.delay(str(job.id), secrets)
+    if cancel.requested(request.user.id, job.id):
+        cancel.end(job)
+    else:
+        run_ai_job.delay(str(job.id), secrets)
     if wants_async(request):
         return Response({'ok': True, 'jobId': str(job.id), 'status': job.status})
     deadline = time.monotonic() + settings.AI_WAIT_SECONDS
