@@ -77,7 +77,7 @@ import type { PendingComment } from './CommentsPanel';
 import { contextOf, locate } from './commentAnchor';
 import ShortcutDialog from './ShortcutDialog';
 import { DEFAULT_AI_KEY, savedShortcut, shortcutLabel } from './shortcut';
-import { commentClicks, commentMarksField, setCommentMarks } from './commentMarks';
+import { commentClicks, commentGutter, commentMarksField, setCommentMarks } from './commentMarks';
 import { editorSetup, liveEditing, ownUndo } from './editorSetup';
 import {
   AppTopBar,
@@ -1441,6 +1441,9 @@ export default function EditorPage() {
   const [pendingComment, setPendingComment] = useState<PendingComment | null>(null);
   const [focusedThread, setFocusedThread] = useState<string | null>(null);
   const [commentError, setCommentError] = useState('');
+  // Whether each thread of the open file still has its text, as of the last placement. The server places threads in the
+  // saved file, which lags behind the editor, so for the open file the editor's answer wins (#138).
+  const [threadFound, setThreadFound] = useState<Record<string, boolean>>({});
   const startCommentRef = useRef<() => boolean>(() => false);
   const openThreadRef = useRef<(id: string) => void>(() => {});
   const [compileLog, setCompileLog] = useState('');
@@ -2009,6 +2012,7 @@ export default function EditorPage() {
         collabCompartment.of(ownUndo()),
         commentMarksField,
         commentClicks((id) => openThreadRef.current(id)),
+        commentGutter((id) => openThreadRef.current(id)),
         readOnlyCompartment.of(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
         ghostField,
         search(),
@@ -4163,13 +4167,17 @@ export default function EditorPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const view = cmViewRef.current;
-      if (!view) return;
+      if (!view || fileLoadingRef.current) return; // still showing the previous file
       const text = view.state.doc.toString();
-      const marks = commentThreads
-        .filter((th) => th.path === activePath && !th.resolved)
-        .map((th) => ({ id: th.id, at: locate(text, th.quote, th.prefix, th.suffix, th.anchor?.from ?? th.hint.from) }))
-        .filter((m): m is { id: string; at: { from: number; to: number } } => m.at !== null)
-        .map((m) => ({ id: m.id, ...m.at }));
+      const placed = commentThreads
+        .filter((th) => th.path === activePath)
+        .map((th) => ({ th, at: locate(text, th.quote, th.prefix, th.suffix, th.anchor?.from ?? th.hint.from) }));
+      const found = Object.fromEntries(placed.map(({ th, at }) => [th.id, at !== null]));
+      setThreadFound((cur) => (JSON.stringify(cur) === JSON.stringify(found) ? cur : found)); // usually unchanged: no render
+      const marks = placed.flatMap(({ th, at }) => {
+        const first = th.comments[0];
+        return at && !th.resolved ? [{ id: th.id, ...at, title: first ? `${first.author}: ${first.body.slice(0, 200)}` : '' }] : [];
+      });
       view.dispatch({ effects: setCommentMarks.of(marks) });
     }, 300);
     return () => window.clearTimeout(timer);
@@ -5772,7 +5780,7 @@ export default function EditorPage() {
                 <div className="ed-panel-body">
                   <div className="tools-body">
                     <CommentsPanel
-                      threads={commentThreads}
+                      threads={commentThreads.map((th) => (th.path === activePath && th.id in threadFound ? { ...th, orphaned: !threadFound[th.id] } : th))}
                       activePath={activePath}
                       canComment={commentRights.canComment}
                       canModerate={commentRights.canModerate}
@@ -5781,6 +5789,7 @@ export default function EditorPage() {
                       error={commentError}
                       onCreate={async (pending, body) => {
                         const thread = await createCommentThread(projectId, { ...pending, body });
+                        setThreadFound((cur) => ({ ...cur, [thread.id]: true })); // the quote was just taken from the editor
                         setCommentThreads((cur) => [...cur, thread]);
                         setPendingComment(null);
                         setFocusedThread(thread.id);
