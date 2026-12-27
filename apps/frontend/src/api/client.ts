@@ -1552,6 +1552,8 @@ export interface CommentMeta {
   createdAt: string;
   editedAt: string | null;
   mine: boolean;
+  /** Someone else's comment this account has not had on screen yet (always false for invite guests). */
+  unread: boolean;
 }
 
 export interface CommentThreadMeta {
@@ -1575,6 +1577,8 @@ export interface CommentThreadMeta {
 export interface CommentList {
   canComment: boolean;
   canModerate: boolean;
+  /** Who can be @mentioned, by the name to type after the @. */
+  people: string[];
   threads: CommentThreadMeta[];
 }
 
@@ -1582,6 +1586,16 @@ const commentsBase = (projectId: string) => `/api/projects/${projectId}/comments
 
 export function listComments(projectId: string) {
   return request<CommentList & { ok: boolean }>(commentsBase(projectId));
+}
+
+export function markCommentsRead(projectId: string, comments: string[]) {
+  return request<{ ok: boolean }>(`${commentsBase(projectId)}/read`, { method: 'POST', body: JSON.stringify({ comments }) });
+}
+
+/** The account's comment mail: `digest` is the daily summary. */
+export async function commentMailSettings(digest?: boolean) {
+  return request<{ ok: boolean; digest: boolean }>('/api/comments/settings',
+    digest === undefined ? {} : { method: 'PUT', body: JSON.stringify({ digest }) });
 }
 
 export async function createCommentThread(projectId: string, body: {

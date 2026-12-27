@@ -333,6 +333,7 @@ button.op-badge { cursor: pointer; }
 .op-rail-left .op-rail-btn[aria-pressed="true"]::before { left: -6px; }
 .op-rail-right .op-rail-btn[aria-pressed="true"]::before { right: -6px; }
 .op-rail-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--bg); }
+.op-rail-count { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-full); background: var(--accent); color: var(--accent-fg); font-size: 10px; font-weight: var(--fw-semibold); line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
 .op-rail-spacer { flex: 1 1 auto; }
 
 /* ---------- tooltip (CSS only) ---------- */

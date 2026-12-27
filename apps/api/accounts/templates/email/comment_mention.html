@@ -1,0 +1,6 @@
+{% extends "email/base.html" %}
+{% block body %}<p>Hello,</p>
+<p>{{ author }} mentioned you in a comment on {{ path }} in <strong>{{ project }}</strong>:</p>
+<p style="white-space:pre-wrap">{{ comment }}</p>
+<p style="font-size:13px;color:#6b6f76">The comment is about: “{{ quote }}”</p>
+{% include "email/_button.html" with label="Open the comment" %}{% endblock %}

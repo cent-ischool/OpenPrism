@@ -38,3 +38,30 @@ class Comment(models.Model):
 
     class Meta:
         ordering = ['created_at']
+
+
+class CommentMention(models.Model):
+    """`user` was named with @ in a comment. The row stays when the comment is edited, so nobody is mailed twice for one."""
+    comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name='mentions')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+    mailed = models.BooleanField(default=False)  # a mail of its own was queued: the digest leaves it out
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['comment', 'user'], name='uniq_comment_mention')]
+
+
+class CommentRead(models.Model):
+    """`user` has had the comment on screen in the Comments panel. One row per comment, not a "read until" time: a time
+    would mark a comment read that arrived in between, or one written by a server whose clock is a little behind."""
+    comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name='reads')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['comment', 'user'], name='uniq_comment_read')]
+
+
+class CommentDigest(models.Model):
+    """A person's digest mail: on unless they turned it off (no row: on, never sent)."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE, related_name='comment_digest')
+    enabled = models.BooleanField(default=True)
+    sent_through = models.DateTimeField(null=True, blank=True)  # comments up to here were in a digest already

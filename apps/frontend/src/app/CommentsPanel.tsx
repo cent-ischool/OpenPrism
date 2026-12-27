@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, EmptyState, FieldError, IconButton, SegmentedControl } from '@design';
 import type { CommentMeta, CommentThreadMeta } from '../api/client';
+import { insertMention, mentionAt } from './mentions';
+import type { MentionQuery } from './mentions';
 
 /** A selection the user asked to comment on, captured when they pressed Comment. */
 export interface PendingComment {
@@ -18,6 +20,10 @@ interface CommentsPanelProps {
   activePath: string;
   canComment: boolean;
   canModerate: boolean;
+  /** Names that can follow an @. */
+  people: string[];
+  /** Unread comments that are now on screen. */
+  onSeen?: (commentIds: string[]) => void;
   pending: PendingComment | null;
   /** The thread to bring into view (clicked in the editor). */
   focusedId: string | null;
@@ -33,15 +39,39 @@ interface CommentsPanelProps {
   onJump: (thread: CommentThreadMeta) => void;
 }
 
+/** Unread comments the rail counts: a resolved discussion no longer asks for attention. */
+export const unreadComments = (threads: CommentThreadMeta[]) =>
+  threads.filter((th) => !th.resolved).flatMap((th) => th.comments.filter((c) => c.unread));
+
 const when = (iso: string) => new Date(iso).toLocaleString();
 
-function Composer({ label, submitLabel, initial = '', onSubmit, onCancel }: {
-  label: string; submitLabel: string; initial?: string; onSubmit: (body: string) => Promise<void>; onCancel?: () => void;
+function Composer({ label, submitLabel, people, initial = '', onSubmit, onCancel }: {
+  label: string; submitLabel: string; people: string[]; initial?: string; onSubmit: (body: string) => Promise<void>; onCancel?: () => void;
 }) {
   const { t } = useTranslation();
   const [body, setBody] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const field = useRef<HTMLTextAreaElement | null>(null);
+  const listId = useId();
+  const [mention, setMention] = useState<MentionQuery | null>(null);
+  const [active, setActive] = useState(0);
+  const follow = (el: HTMLTextAreaElement) => {
+    const next = mentionAt(el.value, el.selectionStart, people);
+    if (next?.query !== mention?.query || next?.at !== mention?.at) setActive(0);
+    setMention(next);
+  };
+  const choose = (name: string) => {
+    if (!mention || !field.current) return;
+    const next = insertMention(body, mention, name);
+    setBody(next.text);
+    setMention(null);
+    const el = field.current;
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
   const send = async () => {
     if (!body.trim()) return;
     setBusy(true);
@@ -58,14 +88,31 @@ function Composer({ label, submitLabel, initial = '', onSubmit, onCancel }: {
   return (
     <div className="comment-composer">
       <textarea
+        ref={field}
         className="op-textarea"
         aria-label={label}
         placeholder={label}
         rows={2}
         value={body}
         autoFocus={Boolean(initial) || Boolean(onCancel)}
-        onChange={(e) => setBody(e.target.value)}
+        aria-autocomplete="list"
+        aria-controls={mention ? listId : undefined}
+        aria-activedescendant={mention ? `${listId}-${active}` : undefined}
+        onChange={(e) => { setBody(e.target.value); follow(e.target); }}
+        onClick={(e) => follow(e.currentTarget)}
+        onBlur={() => setMention(null)}
         onKeyDown={(e) => {
+          if (mention && !e.nativeEvent.isComposing) {
+            const last = mention.names.length - 1;
+            const to = e.key === 'ArrowDown' ? (active === last ? 0 : active + 1) : e.key === 'ArrowUp' ? (active === 0 ? last : active - 1) : -1;
+            if (to >= 0 || e.key === 'Escape' || e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)) {
+              e.preventDefault();
+              if (to >= 0) setActive(to);
+              else if (e.key === 'Escape') setMention(null);
+              else choose(mention.names[active]);
+              return;
+            }
+          }
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             void send();
@@ -75,6 +122,14 @@ function Composer({ label, submitLabel, initial = '', onSubmit, onCancel }: {
           }
         }}
       />
+      {mention && (
+        <ul className="comment-people" id={listId} role="listbox" aria-label={t('People to mention')}>
+          {mention.names.map((name, i) => (
+            <li key={name} id={`${listId}-${i}`} role="option" aria-selected={i === active} className="op-truncate"
+              onMouseDown={(e) => { e.preventDefault(); choose(name); }}>{name}</li>
+          ))}
+        </ul>
+      )}
       <FieldError message={error || null} />
       <div className="comment-actions">
         {onCancel && <Button size="sm" variant="ghost" onClick={onCancel}>{t('Cancel')}</Button>}
@@ -84,8 +139,8 @@ function Composer({ label, submitLabel, initial = '', onSubmit, onCancel }: {
   );
 }
 
-function CommentItem({ comment, canEdit, canDelete, onEdit, onDelete }: {
-  comment: CommentMeta; canEdit: boolean; canDelete: boolean; onEdit: (body: string) => Promise<void>; onDelete: () => void;
+function CommentItem({ comment, isNew, people, canEdit, canDelete, onEdit, onDelete }: {
+  comment: CommentMeta; isNew: boolean; people: string[]; canEdit: boolean; canDelete: boolean; onEdit: (body: string) => Promise<void>; onDelete: () => void;
 }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
@@ -94,13 +149,14 @@ function CommentItem({ comment, canEdit, canDelete, onEdit, onDelete }: {
       <div className="comment-head">
         <strong className="op-truncate">{comment.author}</strong>
         {comment.guest && <Badge tone="neutral">{t('Guest')}</Badge>}
+        {isNew && <Badge tone="accent">{t('New')}</Badge>}
         <span className="op-fill" />
         {canEdit && !editing && <IconButton icon="pencil" label={t('Edit comment')} size="sm" tipPos="left" onClick={() => setEditing(true)} />}
         {canDelete && <IconButton icon="trash" label={t('Delete comment')} size="sm" tipPos="left" onClick={onDelete} />}
       </div>
       <span className="comment-when">{when(comment.createdAt)}{comment.editedAt ? ` · ${t('edited')}` : ''}</span>
       {editing ? (
-        <Composer label={t('Edit comment')} submitLabel={t('Save')} initial={comment.body}
+        <Composer label={t('Edit comment')} submitLabel={t('Save')} people={people} initial={comment.body}
           onSubmit={async (body) => { await onEdit(body); setEditing(false); }} onCancel={() => setEditing(false)} />
       ) : (
         <p className="comment-body">{comment.body}</p>
@@ -109,7 +165,7 @@ function CommentItem({ comment, canEdit, canDelete, onEdit, onDelete }: {
   );
 }
 
-function Thread({ thread, props }: { thread: CommentThreadMeta; props: CommentsPanelProps }) {
+function Thread({ thread, fresh, props }: { thread: CommentThreadMeta; fresh: Set<string>; props: CommentsPanelProps }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLElement | null>(null);
   const focused = props.focusedId === thread.id;
@@ -134,6 +190,8 @@ function Thread({ thread, props }: { thread: CommentThreadMeta; props: CommentsP
           <CommentItem
             key={c.id}
             comment={c}
+            isNew={c.unread || fresh.has(c.id)}
+            people={props.people}
             canEdit={props.canComment && c.mine}
             canDelete={(props.canComment && c.mine) || props.canModerate}
             onEdit={(body) => props.onEditComment(thread.id, c.id, body)}
@@ -142,7 +200,7 @@ function Thread({ thread, props }: { thread: CommentThreadMeta; props: CommentsP
         ))}
       </ul>
       {props.canComment && !thread.resolved && (
-        <Composer label={t('Reply')} submitLabel={t('Reply')} onSubmit={(body) => props.onReply(thread.id, body)} />
+        <Composer label={t('Reply')} submitLabel={t('Reply')} people={props.people} onSubmit={(body) => props.onReply(thread.id, body)} />
       )}
       {(props.canComment || canDeleteThread) && (
         <div className="comment-actions">
@@ -166,6 +224,32 @@ export default function CommentsPanel(props: CommentsPanelProps) {
   const inScope = props.threads.filter((th) => scope === 'project' || th.path === props.activePath);
   const open = inScope.filter((th) => !th.resolved);
   const resolved = inScope.filter((th) => th.resolved);
+  const elsewhere = scope === 'file' ? unreadComments(props.threads.filter((th) => th.path !== props.activePath)).length : 0;
+
+  // A thread opened from a mail may be a resolved one. Only when it is opened: resolving the focused thread folds it away.
+  useEffect(() => {
+    if (props.threads.some((th) => th.id === props.focusedId && th.resolved)) setShowResolved(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.focusedId]);
+
+  // What is listed here counts as read, and keeps its "New" badge until the panel is closed.
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  const [looking, setLooking] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const update = () => setLooking(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+  const { onSeen } = props;
+  const seenNow = looking && onSeen ? [...open, ...(showResolved ? resolved : [])].flatMap((th) => th.comments).filter((c) => c.unread).map((c) => c.id).join(' ') : '';
+  useEffect(() => {
+    if (!seenNow) return;
+    const ids = seenNow.split(' ');
+    setFresh((cur) => new Set([...cur, ...ids]));
+    onSeen?.(ids);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seenNow]);
+
   const byPath = (list: CommentThreadMeta[]) => list.reduce<Record<string, CommentThreadMeta[]>>((acc, th) => {
     (acc[th.path] ||= []).push(th);
     return acc;
@@ -176,10 +260,10 @@ export default function CommentsPanel(props: CommentsPanelProps) {
       ? Object.entries(byPath(list)).map(([path, items]) => (
           <section key={path} className="comment-file">
             <h3 className="comment-file-name">{path}</h3>
-            {items.map((th) => <Thread key={th.id} thread={th} props={props} />)}
+            {items.map((th) => <Thread key={th.id} thread={th} fresh={fresh} props={props} />)}
           </section>
         ))
-      : list.map((th) => <Thread key={th.id} thread={th} props={props} />);
+      : list.map((th) => <Thread key={th.id} thread={th} fresh={fresh} props={props} />);
 
   return (
     <div className="comments-panel" data-testid="comments-panel">
@@ -190,11 +274,14 @@ export default function CommentsPanel(props: CommentsPanelProps) {
         onChange={setScope}
         options={[{ value: 'file', label: t('This file') }, { value: 'project', label: t('Whole project') }]}
       />
+      {elsewhere > 0 && (
+        <Button size="sm" variant="secondary" onClick={() => setScope('project')}>{t('New in other files: {{count}}', { count: elsewhere })}</Button>
+      )}
       {props.error && <FieldError message={props.error} />}
       {props.pending && (
         <div className="comment-thread is-new">
           <div className="comment-quote">“{props.pending.quote.length > 120 ? `${props.pending.quote.slice(0, 120)}…` : props.pending.quote}”</div>
-          <Composer label={t('Add a comment')} submitLabel={t('Comment')}
+          <Composer label={t('Add a comment')} submitLabel={t('Comment')} people={props.people}
             onSubmit={(body) => props.onCreate(props.pending!, body)} onCancel={props.onCancelPending} />
         </div>
       )}

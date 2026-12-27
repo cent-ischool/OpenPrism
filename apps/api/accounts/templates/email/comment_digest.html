@@ -1,0 +1,10 @@
+{% extends "email/base.html" %}
+{% block body %}<p>Hello,</p>
+<p>There {{ count|pluralize:"is,are" }} {{ count }} new comment{{ count|pluralize }} in discussions you take part in.</p>
+{% for project in projects %}<p style="margin:20px 0 4px;font-weight:600">{{ project.name }}</p>
+{% for c in project.comments %}<div style="margin:0 0 14px;padding-left:12px;border-left:3px solid #e3e3df">
+<div style="font-size:13px;color:#6b6f76">{{ c.author }} on “{{ c.quote }}” ({{ c.path }})</div>
+<div>{{ c.body }}</div>
+<a href="{{ c.link }}" style="font-size:13px;color:#b8452e">Open the comment</a></div>
+{% endfor %}{% endfor %}{% if more %}<p>And {{ more }} more.</p>{% endif %}
+<p style="font-size:13px;color:#6b6f76">You get this at most once a day. <a href="{{ settings_link }}" style="color:#b8452e">Turn it off</a> on your account page.</p>{% endblock %}

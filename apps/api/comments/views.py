@@ -3,6 +3,8 @@
 Who: accounts with a role in COMMENT_ROLES (owner, admin, editor, commenter) and invite-link guests whose link is
 `editor` or `commenter` may comment, reply and resolve; viewers (and viewer links) read only. Authors edit or delete
 their own comments; people who can write the project may delete any thread. Non-members get 404 (get_project)."""
+import uuid
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
@@ -15,11 +17,12 @@ from projects.access import get_project
 from projects.models import Membership
 from projects.paths import InvalidPath, is_text_file, safe_path
 
-from . import anchor
-from .models import Comment, CommentThread
+from . import anchor, notify
+from .models import Comment, CommentDigest, CommentThread
 
 MAX_BODY = 5000
 MAX_QUOTE = 2000
+MAX_READ = 1000  # comments marked read in one request
 
 
 def fail(message, status=400):
@@ -57,19 +60,27 @@ def is_mine(request, comment):
     return comment.author_id is not None and comment.author_id == user.id
 
 
-def comment_json(request, c):
+def comment_json(request, c, read):
+    mine = is_mine(request, c)
     return {'id': str(c.id), 'author': c.author_name, 'guest': bool(c.guest_invite_id), 'body': c.body,
-            'createdAt': iso(c.created_at), 'editedAt': iso(c.edited_at), 'mine': is_mine(request, c)}
+            'createdAt': iso(c.created_at), 'editedAt': iso(c.edited_at), 'mine': mine,
+            'unread': not is_guest(request.user) and not mine and c.id not in read}
 
 
-def thread_json(request, t, texts):
+def read_ids(request, threads):
+    return set() if is_guest(request.user) else notify.read_ids(request.user, threads)
+
+
+def thread_json(request, t, texts, read=None):
+    if read is None:
+        read = read_ids(request, [t])
     text = texts.get(t.path)
     found = anchor.locate(text, t.quote, t.prefix, t.suffix, t.anchor_from) if text is not None else None
     return {'id': str(t.id), 'path': t.path, 'quote': t.quote, 'prefix': t.prefix, 'suffix': t.suffix,
             'anchor': {'from': found[0], 'to': found[1]} if found else None, 'orphaned': found is None,
             'hint': {'from': t.anchor_from, 'to': t.anchor_to},
             'resolved': t.resolved, 'resolvedBy': t.resolved_by_name or None, 'resolvedAt': iso(t.resolved_at),
-            'createdAt': iso(t.created_at), 'comments': [comment_json(request, c) for c in t.comments.all()]}
+            'createdAt': iso(t.created_at), 'comments': [comment_json(request, c, read) for c in t.comments.all()]}
 
 
 def _texts(project, paths):
@@ -80,6 +91,13 @@ def _texts(project, paths):
         except (pfiles.FileNotFound, IsADirectoryError, ValueError):
             out[path] = None
     return out
+
+
+def _people(request, project):
+    """The names the caller can mention: every other member. None for guests (see notify.py)."""
+    if is_guest(request.user):
+        return []
+    return sorted((name for name, user in notify.names(project).items() if user.id != request.user.id), key=str.lower)
 
 
 def _body(request):
@@ -109,8 +127,10 @@ def threads(request, pk):
             qs = qs.filter(path=request.query_params['path'])
         items = list(qs)
         texts = _texts(project, [t.path for t in items])
+        read = read_ids(request, items)
         return Response({'ok': True, 'canComment': can_comment, 'canModerate': can_moderate,
-                         'threads': [thread_json(request, t, texts) for t in items]})
+                         'people': _people(request, project) if can_comment else [],
+                         'threads': [thread_json(request, t, texts, read) for t in items]})
     if not can_comment:
         raise PermissionDenied('You can read comments here but not write them.')
     b = request.data if isinstance(request.data, dict) else {}
@@ -136,7 +156,8 @@ def threads(request, pk):
         thread = CommentThread.objects.create(
             project=project, path=path, anchor_from=start, anchor_to=end, quote=quote,
             prefix=str(b.get('prefix') or '')[-anchor.CONTEXT:], suffix=str(b.get('suffix') or '')[:anchor.CONTEXT])
-        Comment.objects.create(thread=thread, body=body, **author_of(request))
+        comment = Comment.objects.create(thread=thread, body=body, **author_of(request))
+    notify.notify_mentions(comment, project)
     return Response({'ok': True, 'thread': thread_json(request, thread, _texts(project, [path]))}, status=201)
 
 
@@ -173,8 +194,9 @@ def replies(request, pk, thread_id):
     body, error = _body(request)
     if error:
         return fail(error)
-    Comment.objects.create(thread=thread, body=body, **author_of(request))
+    comment = Comment.objects.create(thread=thread, body=body, **author_of(request))
     thread.save(update_fields=['updated_at'])
+    notify.notify_mentions(comment, project)
     return Response({'ok': True, 'thread': thread_json(request, thread, _texts(project, [thread.path]))}, status=201)
 
 
@@ -204,4 +226,31 @@ def reply_detail(request, pk, thread_id, comment_id):
             return fail(error)
         comment.body, comment.edited_at = body, timezone.now()
         comment.save(update_fields=['body', 'edited_at'])
+        notify.notify_mentions(comment, project)  # only people the edit adds
     return Response({'ok': True, 'thread': thread_json(request, thread, _texts(project, [thread.path]))})
+
+
+@api_view(['POST'])
+def read(request, pk):
+    """{comments: [ids]}: these were on the person's screen. Accounts only (the default permission)."""
+    project = get_project(request, pk)
+    try:
+        ids = [uuid.UUID(str(i)) for i in request.data['comments']]
+    except (KeyError, TypeError, ValueError):
+        return fail('comments must be a list of comment ids.')
+    if len(ids) > MAX_READ:
+        return fail(f'At most {MAX_READ} comments at a time.')
+    notify.mark_read(request.user, project, ids)
+    return Response({'ok': True})
+
+
+@api_view(['GET', 'PUT'])
+def mail_settings(request):
+    """The person's own comment mail: {digest: bool}."""
+    if request.method == 'PUT':
+        digest = request.data.get('digest') if isinstance(request.data, dict) else None
+        if not isinstance(digest, bool):
+            return fail('digest must be true or false.')
+        CommentDigest.objects.update_or_create(user=request.user, defaults={'enabled': digest})
+    row = CommentDigest.objects.filter(user=request.user).first()
+    return Response({'ok': True, 'digest': row is None or row.enabled})
