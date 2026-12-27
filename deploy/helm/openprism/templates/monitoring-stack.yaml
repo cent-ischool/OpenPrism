@@ -1,0 +1,128 @@
+{{- if .Values.monitoring.stack.enabled }}
+{{- /* A Prometheus and an Alertmanager of our own, for a cluster that has none (#126, deploy/monitoring/README.md). One small pod
+in this namespace: no operator, no CRDs, no RBAC and no Service (both listen on the pod's loopback only; look at them with
+kubectl port-forward). It finds the api pods through DNS. History lives in an emptyDir: a new pod starts empty. */}}
+{{- $m := .Values.monitoring.stack }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: monitoring
+  labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+  {{- with (include "openprism.wave" (dict "root" . "wave" "-1")) }}{{ . | nindent 2 }}{{ end }}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 30s, scrape_timeout: 10s, evaluation_interval: 30s}
+    rule_files: [/etc/monitoring/alerts.yaml]
+    alerting: {alertmanagers: [{static_configs: [{targets: ["127.0.0.1:9093"]}]}]}
+    scrape_configs:
+      - job_name: openprism-api
+        dns_sd_configs: [{names: [api-pods], type: A, port: 8000, refresh_interval: 15s}]
+  alerts.yaml: |
+    {{- .Files.Get "files/alerts.yaml" | nindent 4 }}
+  # Filled in when the container starts: the address and the login come from Secrets, and Alertmanager reads neither from
+  # its environment.
+  alertmanager.sh: |
+    set -eu
+    cat > /tmp/alertmanager.yml <<CONFIG
+    global:
+      smtp_smarthost: '{{ .Values.mail.host }}:{{ .Values.mail.port }}'
+      smtp_from: '{{ .Values.mail.from }}'
+      smtp_require_tls: {{ eq (toString .Values.mail.tls) "1" }}
+      smtp_auth_username: '${EMAIL_HOST_USER}'
+      smtp_auth_password_file: /etc/smtp/EMAIL_HOST_PASSWORD
+    route:
+      receiver: mail
+      group_by: [alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+    receivers:
+      - name: mail
+        email_configs:
+          - to: '${ALERT_EMAIL_TO}'
+            send_resolved: true
+            headers: {Subject: '[OpenPrism] {{ "{{" }} .Status | toUpper {{ "}}" }}: {{ "{{" }} .CommonLabels.alertname {{ "}}" }}'}
+            html: ''
+            text: |
+              {{ "{{" }} range .Alerts {{ "}}" }}{{ "{{" }} .Status | toUpper {{ "}}" }} ({{ "{{" }} .Labels.severity {{ "}}" }}): {{ "{{" }} .Annotations.summary {{ "}}" }}
+              since {{ "{{" }} .StartsAt.UTC.Format "2006-01-02 15:04" {{ "}}" }} UTC
+              {{ "{{" }} end {{ "}}" }}
+              {{ .Values.host | printf "https://%s" }}
+              What to do about each alert: deploy/monitoring/README.md in the repository.
+    CONFIG
+    exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/data \
+      --web.listen-address=127.0.0.1:9093 --cluster.listen-address=
+---
+# Every api pod by address, also one that is not ready: when Postgres is down no api pod is, and that is when its metrics count.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-pods
+  labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app.kubernetes.io/name: api}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitoring
+  labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+  {{- with (include "openprism.wave" (dict "root" . "wave" "1")) }}{{ . | nindent 2 }}{{ end }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: monitoring}}
+  template:
+    metadata:
+      labels: {{- include "openprism.labels" (dict "root" . "name" "monitoring") | nindent 8 }}
+        openprism.io/smtp: "true"
+      annotations: {{- include "openprism.configChecksum" . | nindent 8 }}
+        checksum/monitoring: {{ list .Values.mail .Values.host (.Files.Get "files/alerts.yaml") | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: prometheus
+          image: {{ $m.prometheusImage }}
+          args:
+            - --config.file=/etc/monitoring/prometheus.yml
+            - --storage.tsdb.path=/data
+            - --storage.tsdb.retention.time={{ $m.retention }}
+            - --storage.tsdb.retention.size=1500MB
+            - --web.listen-address=127.0.0.1:9090
+          # On the loopback, so the probes run inside the container.
+          readinessProbe: {exec: {command: [wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {exec: {command: [wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/healthy"]}, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 5}
+          securityContext:
+            {{- include "openprism.locked" . | nindent 12 }}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/monitoring}
+            - {name: prometheus, mountPath: /data}
+        - name: alertmanager
+          image: {{ $m.alertmanagerImage }}
+          command: [sh, /etc/monitoring/alertmanager.sh]
+          env:
+            - {name: ALERT_EMAIL_TO, valueFrom: {secretKeyRef: {name: openprism-alerts, key: ALERT_EMAIL_TO}}}
+            - {name: EMAIL_HOST_USER, valueFrom: {secretKeyRef: {name: openprism-core, key: EMAIL_HOST_USER}}}
+          readinessProbe: {exec: {command: [wget, -q, -O, /dev/null, "http://127.0.0.1:9093/-/ready"]}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {exec: {command: [wget, -q, -O, /dev/null, "http://127.0.0.1:9093/-/healthy"]}, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 5}
+          securityContext:
+            {{- include "openprism.locked" . | nindent 12 }}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/monitoring}
+            - {name: smtp, mountPath: /etc/smtp, readOnly: true}
+            - {name: alertmanager, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: config, configMap: {name: monitoring}}
+        - {name: smtp, secret: {secretName: openprism-core, items: [{key: EMAIL_HOST_PASSWORD, path: EMAIL_HOST_PASSWORD}]}}
+        - {name: prometheus, emptyDir: {sizeLimit: 2Gi}}
+        - {name: alertmanager, emptyDir: {sizeLimit: 64Mi}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+{{- end }}

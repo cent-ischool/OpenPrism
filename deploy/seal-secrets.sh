@@ -49,6 +49,10 @@ if [ -n "${BACKUP_S3_ACCESS_KEY_ID:-}${BACKUP_S3_SECRET_ACCESS_KEY:-}" ]; then
   done
 fi
 
+# openprism-alerts: only the monitoring pod reads it (#126).
+mkdir "$dir/alerts"
+[ -n "${ALERT_EMAIL_TO:-}" ] && put alerts "$ALERT_EMAIL_TO" ALERT_EMAIL_TO
+
 # ghcr-login-secret: the images are private.
 python3 - "$dir/dockerconfig.json" <<'PY'
 import base64, json, os, sys
@@ -65,6 +69,7 @@ seal() {  # name, then the kubectl create secret arguments
 seal openprism-core generic openprism-core --from-file="$dir/core"
 if [ -n "$(ls -A "$dir/ai")" ]; then seal openprism-ai generic openprism-ai --from-file="$dir/ai"; else rm -f "$out/openprism-ai.yaml"; echo "no AI defaults set: openprism-ai removed"; fi
 if [ -n "$(ls -A "$dir/backup")" ]; then seal openprism-backup generic openprism-backup --from-file="$dir/backup"; else rm -f "$out/openprism-backup.yaml"; echo "no backup key pair set: openprism-backup removed"; fi
+if [ -n "$(ls -A "$dir/alerts")" ]; then seal openprism-alerts generic openprism-alerts --from-file="$dir/alerts"; else rm -f "$out/openprism-alerts.yaml"; echo "no ALERT_EMAIL_TO set: openprism-alerts removed"; fi
 seal ghcr-login-secret generic ghcr-login-secret --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson="$dir/dockerconfig.json"
 
 # A re-seal must roll the pods: the chart's checksum/secrets annotation follows this value under Argo (#168).

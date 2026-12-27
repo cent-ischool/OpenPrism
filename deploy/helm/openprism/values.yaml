@@ -61,6 +61,7 @@ secrets:
   REDIS_PASSWORD: ""
   EMAIL_HOST_USER: ""
   EMAIL_HOST_PASSWORD: ""
+  ALERT_EMAIL_TO: ""             # who gets the alerts of monitoring.stack; not in this file because the repository is public
   OPENPRISM_LLM_API_KEY: ""
   OPENPRISM_LLM_ENDPOINT: ""
   OPENPRISM_LLM_MODEL: ""
@@ -156,6 +157,13 @@ monitoring:
   dashboard: false              # files/dashboard.json as a ConfigMap Grafana's sidecar picks up
   labels: {}                    # extra labels the operator selects by, e.g. {release: kube-prometheus-stack}
   namespace: ""                 # with networkPolicy.enabled: the namespace Prometheus runs in, allowed to reach the api
+  # For a cluster that has no Prometheus: one pod in this namespace with a Prometheus and an Alertmanager that mails the
+  # address in Secret openprism-alerts (key ALERT_EMAIL_TO) through `mail`. The Secret must exist first.
+  stack:
+    enabled: false
+    retention: 15d              # in an emptyDir: a new pod starts empty
+    prometheusImage: prom/prometheus:v3.1.0        # the version CI tests the rules with
+    alertmanagerImage: prom/alertmanager:v0.28.0
 
 # Scheduled backups of the database and the object store (#127). Runbook: deploy/backup/README.md. Off until there is an
 # S3-compatible bucket on ANOTHER host than Postgres and MinIO; its key pair is Secret openprism-backup.
