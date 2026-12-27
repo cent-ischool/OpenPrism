@@ -133,13 +133,21 @@ def detail(request, pk):
     return Response({'ok': True, 'workspace': serialize(membership.workspace)})
 
 
+def _another_owner(membership):
+    """Whether the workspace keeps an owner without this one. Locks the workspace until the transaction ends, so two
+    owners who step down or leave at the same moment cannot both count on the other."""
+    Workspace.objects.select_for_update().get(pk=membership.workspace_id)
+    return membership.workspace.memberships.filter(role=Membership.OWNER).exclude(pk=membership.pk).exists()
+
+
 @api_view(['POST'])
+@transaction.atomic
 def leave(request, pk):
     membership = membership_for(request.user, pk)
     workspace = membership.workspace
     if workspace.kind == Workspace.PERSONAL:
         return fail('You cannot leave your personal workspace.')
-    if membership.role == Membership.OWNER and not workspace.memberships.filter(role=Membership.OWNER).exclude(pk=membership.pk).exists():
+    if membership.role == Membership.OWNER and not _another_owner(membership):
         return fail('You are the only owner. Make someone else an owner or delete the workspace first.')
     membership.delete()
     return Response({'ok': True})
@@ -187,6 +195,7 @@ def _target(workspace, member_id):
 
 
 @api_view(['PATCH', 'DELETE'])
+@transaction.atomic
 def member(request, pk, member_id):
     actor = require_admin(request.user, pk)
     workspace = actor.workspace
@@ -194,7 +203,17 @@ def member(request, pk, member_id):
     if target is None and invite is None:
         return fail('Member not found.', 404)
     if target is not None and target.role == Membership.OWNER:
-        return fail('Owners cannot be changed or removed here.', 403)
+        # Only an owner can give up their ownership; nobody can take it from them (#139).
+        if target.user_id != request.user.id or request.method == 'DELETE':
+            return fail('Owners cannot be changed or removed here.', 403)
+        role = clean_role((request.data or {}).get('role'))
+        if role is None:
+            return fail('Role must be admin, editor, commenter or viewer.')
+        if not _another_owner(target):
+            return fail('You are the only owner. Make someone else an owner first.')
+        target.role = role
+        target.save(update_fields=['role'])
+        return Response({'ok': True, 'workspace': serialize(workspace)})
     if target is not None and target.user_id == request.user.id:
         return fail('Use "Leave workspace" to remove yourself.')
     if actor.role == Membership.ADMIN and target is not None and target.role == Membership.ADMIN:
@@ -203,7 +222,7 @@ def member(request, pk, member_id):
         (target or invite).delete()
     elif str((request.data or {}).get('role') or '').lower() == Membership.OWNER:
         # Ownership is shared, not moved: an owner makes another member an owner (then may leave or delete their
-        # account). Owners cannot be demoted here, so this is only offered to owners and only for real members.
+        # account). Nobody can demote an owner but themselves, so this is only offered to owners, for real members.
         if actor.role != Membership.OWNER:
             return fail('Only owners can make someone an owner.', 403)
         if target is None:
