@@ -328,6 +328,9 @@ body.ed-resizing iframe, body.ed-resizing canvas { pointer-events: none; }
 
 /* Comments (CommentsPanel.tsx, commentMarks.ts) */
 .cm-comment-range { background: var(--warning-soft); border-bottom: 2px solid var(--warning); cursor: pointer; }
+.cm-comment-gutter .cm-gutterElement { display: flex; justify-content: center; gap: 1px; }
+.cm-comment-marker { --icon-size: 13px; display: inline-flex; align-items: center; height: 1lh; padding: 0 2px; color: var(--warning); cursor: pointer; }
+.cm-comment-marker:hover { color: var(--text); }
 .comments-panel { display: grid; gap: var(--sp-3); align-content: start; }
 .comment-file { display: grid; gap: var(--sp-2); }
 .comment-file-name { margin: 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-2); font-family: var(--font-mono); }

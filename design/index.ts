@@ -1,5 +1,6 @@
 export { Icon } from './Icon';
 export type { IconName } from './Icon';
+export { ICON_PATHS } from './iconPaths';
 export { Logo, LogoMark } from './Logo';
 export * from './ui';
 export { AppTopBar, CrumbSep } from './AppTopBar';

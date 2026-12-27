@@ -101,3 +101,54 @@ test('viewers read comments but get no comment controls', async ({ page }) => {
   await expect(threads(page).first().getByLabel('Reply')).toHaveCount(0);
   await expect(threads(page).first().getByRole('button', { name: 'Resolve' })).toHaveCount(0);
 });
+
+test('each open thread has a gutter marker that opens it', async ({ page }) => {
+  const { owner, ws, id } = await sharedProject();
+  const add = (quote: string, body: string) => fetch(`${base()}/api/projects/${id}/comments`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${owner.access}` },
+    body: JSON.stringify({ path: 'main.tex', from: DOC.indexOf(quote), to: DOC.indexOf(quote) + quote.length, quote, prefix: '', suffix: '', body })
+  });
+  await add('method', 'Which method?');
+  await add('novel', 'Is it novel?');
+  await add('Results', 'What results?');
+  await open(page, owner, ws, id);
+  const markers = page.locator('.cm-comment-marker');
+  await expect(markers).toHaveCount(3);
+  const y = async (loc: ReturnType<Page['locator']>) => Math.round((await loc.boundingBox())!.y / 4);
+  expect(await y(markers.nth(0))).toBe(await y(markers.nth(1)));           // two threads on one line, side by side
+  await expect(markers.nth(2)).toHaveAttribute('title', /What results\?/);
+  await markers.nth(2).click();
+  await expect(page.locator('.comment-thread.is-focused')).toContainText('What results?');
+
+  // The marker follows its line, and goes when the thread is resolved.
+  await page.locator('.cm-content').getByText('Intro line.').click();
+  await page.keyboard.press('Home');
+  const before = (await markers.nth(2).boundingBox())!.y;
+  await page.keyboard.type('One more line.\n');
+  await expect.poll(async () => (await markers.nth(2).boundingBox())!.y).toBeGreaterThan(before + 5);
+  await page.locator('.comment-thread.is-focused').getByRole('button', { name: 'Resolve' }).click();
+  await expect(markers).toHaveCount(2);
+});
+
+test('the panel follows the text in the editor, not the older saved file', async ({ page }) => {
+  const { owner, ws, id } = await sharedProject();
+  await open(page, owner, ws, id);
+  // Saves never arrive, so the server keeps placing threads in the old text; waits are shorter than the panel's refresh.
+  await page.route(/\/file$/, (route) => (route.request().method() === 'PUT' ? route.fulfill({ json: { ok: true } }) : route.continue()));
+  await page.locator('.cm-content').getByText('Intro line.').click();
+  await page.keyboard.press('Home');
+  await page.keyboard.type('Just typed.\n');
+  await selectLine(page, 'Just typed.');
+  await page.keyboard.press('Control+Alt+m');
+  await page.getByLabel('Add a comment').fill('Fresh text');
+  await page.getByRole('button', { name: 'Comment', exact: true }).last().click();
+  await expect(threads(page)).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await expect(page.getByText('Text no longer found')).toHaveCount(0);
+
+  await selectLine(page, 'Just typed.');
+  await page.keyboard.press('Delete');
+  await expect(page.getByText('Text no longer found')).toHaveCount(1, { timeout: 3000 });
+  await page.keyboard.press('Control+z');
+  await expect(page.getByText('Text no longer found')).toHaveCount(0, { timeout: 3000 });
+});
