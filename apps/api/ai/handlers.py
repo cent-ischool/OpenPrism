@@ -3,6 +3,7 @@ Node endpoint used to return ({ok, ...}); the task stores it as job.result."""
 import base64
 import posixpath
 
+from jobs import cancel
 from projects import files as pfiles
 from projects import storage
 from projects.paths import InvalidPath, safe_path, sanitize_upload_path
@@ -22,20 +23,23 @@ def llm_config(job, secrets):
     return {**(job.params.get('llmConfig') or {}), 'apiKey': (secrets or {}).get('apiKey', '')}
 
 
+def cancel_check(job):
+    return lambda: cancel.requested(job.user_id, job.pk)
+
+
 def handle_llm(job, secrets):
     p = job.params
     cfg = llm_config(job, secrets)
     if p.get('model') and not cfg.get('model'):
         cfg['model'] = p['model']
-    return llm.chat(p.get('messages') or [], cfg)
+    return llm.chat(p.get('messages') or [], cfg, cancel_check(job))
 
 
 def handle_agent(job, secrets):
-    from jobs.models import Job
     from jobs.tasks import add_progress
     return agent.run(job.params, job.project, llm_config(job, secrets), job.params.get('lang') or 'en-US',
                      progress=lambda message: add_progress(job, message),
-                     cancelled=lambda: Job.objects.filter(pk=job.pk, result__cancelled=True).exists())
+                     cancelled=cancel_check(job))
 
 
 def handle_vision(job, secrets):
@@ -63,7 +67,7 @@ def handle_vision(job, secrets):
             {'type': 'text', 'text': f'{instruction}\n\nUser note: {note}' if note else instruction},
             {'type': 'image_url', 'image_url': {'url': data_url}}]},
     ]
-    res = llm.chat(messages, llm_config(job, secrets))
+    res = llm.chat(messages, llm_config(job, secrets), cancel_check(job))
     if not res['ok']:
         return {'ok': False, 'error': res['error']}
     return {'ok': True, 'latex': res['content'], 'assetPath': asset_path}
@@ -91,7 +95,7 @@ def handle_plot(job, secrets):
             f"user_prompt: {p['prompt']}" if p.get('prompt') else '',
             f'runtime_error:\n{last_error}' if last_error else '',
             f'previous_code:\n{code}' if code else ''] if x)
-        res = llm.chat([{'role': 'system', 'content': PLOT_SYSTEM}, {'role': 'user', 'content': user}], cfg)
+        res = llm.chat([{'role': 'system', 'content': PLOT_SYSTEM}, {'role': 'user', 'content': user}], cfg, cancel_check(job))
         if not res['ok'] or not res['content']:
             return {'ok': False, 'error': res.get('error') or 'Plot code generation failed.'}
         code = res['content'].replace('```python', '').replace('```', '').strip()

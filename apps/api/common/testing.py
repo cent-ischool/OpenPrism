@@ -5,7 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class FakeLLM:
-    """A tiny OpenAI-compatible server. `replies` are popped per request; each request is recorded."""
+    """A tiny OpenAI-compatible server. `replies` are popped per request; each request is recorded.
+    A reply is a message, (status, text) for an error, or a function given the request handler."""
 
     def __init__(self, replies, models=None):
         # `models`: list of ids served at GET .../models, or a (status, text) tuple for an error; None = 404 (no list).
@@ -33,6 +34,8 @@ class FakeLLM:
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 outer.requests.append({'path': self.path, 'auth': self.headers.get('Authorization'), 'body': body})
                 reply = outer.replies.pop(0) if outer.replies else {'content': 'default'}
+                if callable(reply):  # does what it likes with the connection
+                    return reply(self)
                 if isinstance(reply, tuple):  # (status, text) for error responses
                     self.send_response(reply[0])
                     self.end_headers()

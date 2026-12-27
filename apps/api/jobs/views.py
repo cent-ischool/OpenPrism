@@ -12,6 +12,7 @@ from projects.access import UrlTokenAuthentication, get_project
 from projects.models import Membership
 from projects.paths import InvalidPath, safe_path
 
+from . import cancel
 from .compile import SUPPORTED_ENGINES
 from .models import Job
 from .tasks import ACTIVE, compile_project
@@ -49,15 +50,16 @@ def get_job(request, job_id):
 
 @api_view(['POST'])
 def job_cancel(request, pk):
-    """Stop an AI job its owner started: the waiting request returns at once and the worker stops before its next step."""
+    """Stop an AI job its owner started: the waiting request returns at once and the worker drops the model call it is
+    in. A job that does not exist yet is cancelled as soon as it is created (jobs/cancel.py)."""
+    cancel.request(request.user.id, pk)
+    if not Job.objects.filter(pk=pk).exists():
+        return Response({'ok': True, 'status': Job.FAILED})
     job = get_job(request, pk)
     if job.user_id != request.user.id:
         raise NotFound('Job not found')
     if job.status in ACTIVE and job.type != Job.COMPILE:
-        body = {'ok': False, 'error': 'Cancelled.', 'cancelled': True}
-        job.status, job.error = Job.FAILED, 'Cancelled.'
-        job.result = {**job.result, 'cancelled': True, 'body': body}
-        job.save(update_fields=['status', 'error', 'result', 'updated_at'])
+        cancel.end(job)
     return Response({'ok': True, 'status': job.status})
 
 
