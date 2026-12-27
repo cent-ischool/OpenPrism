@@ -78,11 +78,26 @@ def _sync_live(project, path, content):
     store.external_write(project, path, content)
 
 
-def write_text(project, path, content, sync_live=True):
-    """`sync_live=False` only for the live room's own flush: every other write also edits an open room's document."""
+class FileChanged(Exception):
+    """The file no longer has the text a write was based on; `content` is what it has now."""
+
+    def __init__(self, content):
+        super().__init__('The file changed in the meantime.')
+        self.content = content
+
+
+def write_text(project, path, content, sync_live=True, base=None):
+    """`sync_live=False` only for the live room's own flush: every other write also edits an open room's document.
+    `base`: write only if the file still has this text ('' also for no file), else FileChanged."""
     path = safe_path(path)
     assert_can_create(project, path)
     with transaction.atomic():
+        if base is not None:
+            from collab import store
+            store.lock_paths(project.id, [path])  # the lock every text write takes, so nothing changes after this check
+            row = project.files.filter(path=path, kind=ProjectFile.TEXT).first()
+            if (row.content if row else '') != base:
+                raise FileChanged(row.content if row else '')
         if sync_live:
             _sync_live(project, path, content)
         obj, _ = project.files.update_or_create(

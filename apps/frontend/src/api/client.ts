@@ -179,6 +179,22 @@ export function writeFile(id: string, filePath: string, content: string) {
   });
 }
 
+/** Write `content` only if the file still has the text `base` it was made from ('' for a file that does not exist).
+ * Otherwise nothing is written and the file's current text comes back, to merge with and try again. */
+export async function writeFileFrom(id: string, filePath: string, content: string, base: string): Promise<{ written: true } | { written: false; content: string }> {
+  const res = await apiFetch(`${API_BASE}/api/projects/${id}/file`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: filePath, content, base })
+  });
+  if (res.status === 409) {
+    const body = await res.clone().json().catch(() => null) as { changed?: boolean; content?: string } | null;
+    if (body?.changed) return { written: false, content: body.content ?? '' };
+  }
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return { written: true };
+}
+
 export function getAllFiles(id: string) {
   return request<{ files: { path: string; content: string; encoding?: 'utf8' | 'base64' }[] }>(
     `/api/projects/${id}/files`

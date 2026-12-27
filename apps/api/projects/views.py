@@ -239,9 +239,16 @@ def file_item(request, pk):
             return Response({'ok': False})
         content = request.data.get('content') or ''
         try:
-            pfiles.write_text(project, _path_or_error(raw), content)
+            path = _path_or_error(raw)
+            base = request.data.get('base')  # optional: the text this content was made from
+            if base is not None:
+                from collab.views import flush_room
+                flush_room(project, path)  # what is being typed live counts as the file's text
+            pfiles.write_text(project, path, content, base=base)
         except IsADirectoryError as exc:
             return fail(str(exc), 409)
+        except pfiles.FileChanged as exc:
+            return Response({'ok': False, 'error': str(exc), 'changed': True, 'content': exc.content}, status=409)
         return Response({'ok': True})
 
     raw = request.query_params.get('path')
