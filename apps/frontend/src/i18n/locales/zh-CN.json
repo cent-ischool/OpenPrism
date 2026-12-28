@@ -1230,5 +1230,18 @@
   "Link a repository": "关联仓库",
   "Linking changes no files, here or on GitHub.": "关联不会更改这里或 GitHub 上的任何文件。",
   "Unlink from GitHub?": "取消与 GitHub 的关联？",
-  "The files stay as they are, here and in {{repo}}. If you link again, the first pull compares both sides anew.": "这里和 {{repo}} 中的文件都保持不变。如果再次关联，首次拉取会重新比较两边。"
+  "The files stay as they are, here and in {{repo}}. If you link again, the first pull compares both sides anew.": "这里和 {{repo}} 中的文件都保持不变。如果再次关联，首次拉取会重新比较两边。",
+  "Keep mine": "保留我的",
+  "Use GitHub's": "使用 GitHub 的",
+  "Changed here and on GitHub": "这里和 GitHub 上都有更改",
+  "Choose which one to keep for each file. Nothing changes until you apply. The project as it is now is saved in Versions first.": "为每个文件选择要保留的一方。应用之前不会更改任何内容。项目的当前状态会先保存到版本历史。",
+  "{{n}} of {{total}} chosen": "已选择 {{n}} / {{total}}",
+  "Apply": "应用",
+  "Nothing was changed: these files changed again while you were choosing. Look at them once more.": "未更改任何内容：在你选择期间，这些文件又发生了变化。请再查看一次。",
+  "For all files:": "对所有文件：",
+  "Not chosen yet": "尚未选择",
+  "Which {{path}} to keep": "保留哪个 {{path}}",
+  "You deleted this file here.": "你在这里删除了此文件。",
+  "This file was deleted on GitHub.": "此文件已在 GitHub 上删除。",
+  "Mine": "我的"
 }

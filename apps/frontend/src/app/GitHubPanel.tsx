@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Badge, Button, EmptyState, FieldError, Modal, roleAllows, useWorkspace } from '@design';
 import { followGitHubJob, githubCheck, githubLink, githubPull, githubPush, githubSetLink, githubStatus, githubUnlink } from '../api/client';
-import type { GitHubChange, GitHubCheck, GitHubLink, GitHubSyncResult, ImportProgress } from '../api/client';
+import type { GitHubChange, GitHubCheck, GitHubChoice, GitHubConflict, GitHubLink, GitHubSyncResult, ImportProgress } from '../api/client';
+import GitHubConflictsModal from './GitHubConflictsModal';
 import RepoPicker from './RepoPicker';
 import type { RepoChoice } from './RepoPicker';
 import { SkippedFiles, SyncProgress } from './githubText';
@@ -37,6 +38,7 @@ export default function GitHubPanel({ projectId, canWrite, beforeSync, afterPull
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [error, setError] = useState('');
   const [result, setResult] = useState<GitHubSyncResult | null>(null);
+  const [conflicts, setConflicts] = useState<GitHubConflict[] | null>(null); // the dialog is open
   const [commitMessage, setCommitMessage] = useState('');
   const [dialog, setDialog] = useState<'link' | 'unlink' | null>(null);
   const live = useRef(true);
@@ -97,6 +99,7 @@ export default function GitHubPanel({ projectId, canWrite, beforeSync, afterPull
       if (!out.ok) setError(out.error ?? '');
       else if (kind !== 'other') {
         setResult(out);
+        setConflicts(out.conflicts?.length ? out.conflicts : null);
         if (out.pushed) setCommitMessage('');
       }
     } catch (err) {
@@ -115,7 +118,7 @@ export default function GitHubPanel({ projectId, canWrite, beforeSync, afterPull
       }
     }
   };
-  const pull = () => void follow('pull', () => githubPull(projectId, setProgress));
+  const pull = (choices: Record<string, GitHubChoice> = {}) => void follow('pull', () => githubPull(projectId, choices, setProgress));
   const push = () => void follow('push', () => githubPush(projectId, commitMessage.trim(), setProgress));
 
   if (!link) return error ? <FieldError message={error} /> : <div className="muted" role="status">{t('Loading…')}</div>;
@@ -187,7 +190,7 @@ export default function GitHubPanel({ projectId, canWrite, beforeSync, afterPull
           {changes.length > 0 && <Changes changes={changes} />}
           {behind ? (
             <>
-              <div className="row"><Button variant="primary" size="sm" icon="download" onClick={pull}>{t('Pull')}</Button></div>
+              <div className="row"><Button variant="primary" size="sm" icon="download" onClick={() => pull()}>{t('Pull')}</Button></div>
               {changes.length > 0 && !never && <p className="gh-note">{t('You can push after pulling.')}</p>}
             </>
           ) : changes.length > 0 && (
@@ -206,6 +209,9 @@ export default function GitHubPanel({ projectId, canWrite, beforeSync, afterPull
         {mayWrite && connected && <Button variant="ghost" size="sm" icon="refresh" loading={checking} disabled={busy} onClick={() => { setError(''); setResult(null); void lookAgain(); }}>{t('Refresh')}</Button>}
         {mayLink && <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDialog('unlink')}>{t('Unlink…')}</Button>}
       </div>
+      {conflicts && (
+        <GitHubConflictsModal projectId={projectId} conflicts={conflicts} busy={busy} progress={progress} error={error} onApply={pull} onClose={() => setConflicts(null)} />
+      )}
       {dialogs}
     </div>
   );

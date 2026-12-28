@@ -1,6 +1,10 @@
 """GitHub repositories and the link between a project and one of them (#231)."""
+import re
+from types import NoneType
+
+from django.http import HttpResponse
 from rest_framework.decorators import api_view
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 
 from accounts.viewas import viewing
@@ -152,8 +156,40 @@ def _start(request, pk, task, params):
 def pull(request, pk):
     """Bring GitHub's changes in. Poll GET /api/jobs/<jobId>; `result` is {ok, pulled: true, upToDate, added, updated,
     deleted, merged, unpushed, skipped, versionId, versionNumber, commit}, or {pulled: false, conflicts} and nothing was
-    written."""
-    return _start(request, pk, tasks.pull, {})
+    written. For the next try {choices: {path: {keep: "mine"|"theirs", mine, theirs}}} says which side to keep, with
+    `mine` and `theirs` as the conflict named them: a choice about content that changed since is asked again."""
+    raw, choices = _body(request).get('choices') or {}, {}
+    if not isinstance(raw, dict) or len(raw) > gh.MAX_FILES:
+        raise GitHubError('The choices are not valid.', 'bad_choices')
+    for path, choice in raw.items():
+        if not isinstance(choice, dict) or choice.get('keep') not in ('mine', 'theirs') or len(path) > 1024 or any(
+                not isinstance(choice.get(k), (str, NoneType)) or len(choice.get(k) or '') > 200 for k in ('mine', 'theirs')):
+            raise GitHubError('The choices are not valid.', 'bad_choices')
+        choices[path] = {k: choice.get(k) for k in ('keep', 'mine', 'theirs')}
+    return _start(request, pk, tasks.pull, {'choices': choices} if choices else {})
+
+
+@api_view(['GET'])
+@_github
+def file(request, pk):
+    """GitHub's side of a conflict: the content ?sha= (a conflict's `theirs`) as a pull would write it to ?path=. Read
+    with the person's own token, so it shows nothing they could not read on GitHub."""
+    ratelimit.enforce('github', request.user, PER_MINUTE)
+    project, _ = _access(request, pk)
+    get_project(request, pk, write=True)
+    link = ProjectRepo.objects.filter(project=project).first()
+    if link is None:
+        raise GitHubError('This project is not linked to a repository.', 'not_linked')
+    path, sha = str(request.query_params.get('path') or ''), str(request.query_params.get('sha') or '')
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise NotFound('File not found')
+    with engine.connect(link, request.user) as remote:
+        remote.info()   # still the same repository
+        data = remote.blob(sha)
+    if len(data) > gh.MAX_FILE_BYTES:
+        raise NotFound('File not found')
+    return HttpResponse(engine.local_form(path, data)[0], content_type='application/octet-stream', headers={
+        'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment'})
 
 
 @api_view(['POST'])

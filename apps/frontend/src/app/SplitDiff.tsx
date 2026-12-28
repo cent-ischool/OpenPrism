@@ -40,7 +40,7 @@ export function buildSplitDiff(original: string, proposed: string) {
   return rows;
 }
 
-export function SplitDiffView({ rows }: { rows: ReturnType<typeof buildSplitDiff> }) {
+export function SplitDiffView({ rows, titles }: { rows: ReturnType<typeof buildSplitDiff>; /** instead of Before and After */ titles?: [string, string] }) {
   const { t } = useTranslation();
   const leftRef = useRef<HTMLDivElement | null>(null);
   const rightRef = useRef<HTMLDivElement | null>(null);
@@ -66,7 +66,7 @@ export function SplitDiffView({ rows }: { rows: ReturnType<typeof buildSplitDiff
           ref={leftRef}
           onScroll={() => syncScroll(leftRef.current, rightRef.current)}
         >
-          <div className="split-header">{t('Before')}</div>
+          <div className="split-header">{titles?.[0] ?? t('Before')}</div>
           {rows.map((row, idx) => (
             <div key={`l-${idx}`} className={`split-row ${row.type}${row.leftNo ? '' : ' is-blank'}`}>
               <div className="line-no">{row.leftNo ?? ''}</div>
@@ -79,7 +79,7 @@ export function SplitDiffView({ rows }: { rows: ReturnType<typeof buildSplitDiff
           ref={rightRef}
           onScroll={() => syncScroll(rightRef.current, leftRef.current)}
         >
-          <div className="split-header">{t('After')}</div>
+          <div className="split-header">{titles?.[1] ?? t('After')}</div>
           {rows.map((row, idx) => (
             <div key={`r-${idx}`} className={`split-row ${row.type}${row.rightNo ? '' : ' is-blank'}`}>
               <div className="line-no">{row.rightNo ?? ''}</div>

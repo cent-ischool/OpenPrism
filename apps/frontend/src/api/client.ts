@@ -1198,6 +1198,8 @@ export interface GitHubConflict {
   /** Names the content on each side; null: deleted there. */
   mine: string | null; theirs: string | null; mineSize: number | null; theirsSize: number | null;
 }
+/** Which side of a conflicting file to keep, and the two contents (`mine`, `theirs`) that were looked at. */
+export interface GitHubChoice { keep: 'mine' | 'theirs'; mine: string | null; theirs: string | null }
 export interface GitHubSyncResult {
   ok: boolean; error?: string; code?: string; jobId?: string; commit?: string; upToDate?: boolean;
   pulled?: boolean; conflicts?: GitHubConflict[]; added?: string[]; updated?: string[]; deleted?: string[]; merged?: string[];
@@ -1236,7 +1238,17 @@ async function githubSync(projectId: string, what: 'pull' | 'push', body: Record
   return first.ok && first.jobId ? followGitHubJob(first.jobId, onProgress) : first; // not ok with a jobId: another sync is running
 }
 /** Bring GitHub's changes into the project; with `conflicts` in the answer nothing was written. */
-export const githubPull = (projectId: string, onProgress?: (data: ImportProgress) => void) => githubSync(projectId, 'pull', {}, onProgress);
+export const githubPull = (projectId: string, choices: Record<string, GitHubChoice>, onProgress?: (data: ImportProgress) => void) =>
+  githubSync(projectId, 'pull', { choices }, onProgress);
+async function fileBytes(url: string): Promise<Blob> {
+  const res = await apiFetch(`${API_BASE}${url}`);
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.blob();
+}
+/** GitHub's side of a conflicting file, as a pull would write it. */
+export const githubFile = (projectId: string, path: string, sha: string) => fileBytes(`${githubBase(projectId)}/file?${new URLSearchParams({ path, sha })}`);
+/** A project file's raw bytes. */
+export const projectFile = (projectId: string, path: string) => fileBytes(`/api/projects/${encodeURIComponent(projectId)}/blob?${new URLSearchParams({ path })}`);
 /** Send the project's changes to GitHub as one commit. */
 export const githubPush = (projectId: string, message: string, onProgress?: (data: ImportProgress) => void) =>
   githubSync(projectId, 'push', { message }, onProgress);

@@ -38,11 +38,11 @@ class PullCase(SyncCase):
     def push(self, changes, **kw):
         return self.repo.commit({f'paper/{p}': v for p, v in changes.items()}, **kw)
 
-    def pull(self, client=None):
-        return (client or self.client).post(f'{self.url}/pull', {}, format='json').json()
+    def pull(self, client=None, choices=None):
+        return (client or self.client).post(f'{self.url}/pull', {'choices': choices} if choices else {}, format='json').json()
 
-    def pulled(self):
-        job = self.job(self.pull())
+    def pulled(self, choices=None):
+        job = self.job(self.pull(choices=choices))
         self.assertEqual(job['status'], 'success', job)
         return job['result']
 
@@ -203,6 +203,80 @@ class PullTests(PullCase):
         before = self.everything()
         self.assertIn('does not exist on this branch', self.failed())
         self.assertEqual(self.everything(), before)
+
+
+class ChoiceTests(PullCase):
+    """Which side of a conflicting file to keep (#233)."""
+    def conflicting(self):
+        pfiles.write_text(self.project, 'main.tex', TEXT.replace('two', 'mine'))
+        pfiles.write_binary(self.project, 'fig.png', b'my picture')
+        pfiles.write_text(self.project, 'other.tex', 'mine')
+        pfiles.delete(self.project, 'win.tex')
+        self.push({'main.tex': TEXT.replace('two', 'theirs'), 'fig.png': PNG + b'theirs', 'other.tex': None, 'win.tex': 'z\r\n', 'new.tex': 'fine'})
+        return {c['path']: c for c in self.pulled()['conflicts']}
+
+    @staticmethod
+    def choose(conflicts, **keep):
+        return {p: {'keep': keep.get(p.split('.')[0], 'theirs'), 'mine': c['mine'], 'theirs': c['theirs']} for p, c in conflicts.items()}
+
+    def test_githubs_side_everywhere(self):
+        choices = self.choose(self.conflicting())
+        with self.captureOnCommitCallbacks(execute=True):
+            out = self.pulled(choices)
+        self.assertEqual((out['pulled'], out['unpushed'], out['conflicts']), (True, [], []))
+        self.assertEqual(self.contents(self.project), {
+            'main.tex': TEXT.replace('two', 'theirs').encode(), 'fig.png': PNG + b'theirs', 'win.tex': b'z\n', 'new.tex': b'fine'})
+        saved = {e['path'] for e in ProjectVersion.objects.get().manifest}   # what was replaced can be brought back
+        self.assertEqual(saved, {'main.tex', 'fig.png', 'other.tex'})
+        self.client.post(f'/api/projects/{self.project.id}/versions/{out["versionId"]}/restore')
+        self.assertEqual(pfiles.read_text(self.project, 'main.tex'), TEXT.replace('two', 'mine'))
+        self.assertEqual(pfiles.read_text(self.project, 'other.tex'), 'mine')
+
+    def test_my_side_stays_as_an_unpushed_change(self):
+        choices = self.choose(self.conflicting(), main='mine', fig='mine', other='mine', win='mine')
+        out = self.pulled(choices)
+        self.assertEqual({u['path']: u['change'] for u in out['unpushed']},
+                         {'main.tex': 'changed', 'fig.png': 'changed', 'other.tex': 'added', 'win.tex': 'deleted'})
+        self.assertEqual(self.contents(self.project), {
+            'main.tex': TEXT.replace('two', 'mine').encode(), 'fig.png': b'my picture', 'other.tex': b'mine', 'new.tex': b'fine'})
+        self.assertTrue(self.pulled()['upToDate'])   # decided: not asked again
+
+    def test_a_choice_about_something_that_changed_since_is_asked_again(self):
+        first = self.conflicting()
+        choices = self.choose(first)
+        pfiles.write_text(self.project, 'main.tex', TEXT.replace('two', 'mine again'))
+        self.push({'fig.png': PNG + b'theirs again'})
+        before = self.everything()
+        out = self.pulled(choices)
+        self.assertEqual((out['pulled'], [c['path'] for c in out['conflicts']]), (False, ['fig.png', 'main.tex']))
+        self.assertEqual(self.everything(), before)
+        now = {**first, **{c['path']: c for c in out['conflicts']}}
+        self.assertTrue(self.pulled(self.choose(now))['pulled'])
+
+    def test_a_missing_choice_applies_none(self):
+        choices = self.choose(self.conflicting())
+        del choices['fig.png']
+        before = self.everything()
+        self.assertEqual([c['path'] for c in self.pulled(choices)['conflicts']], ['fig.png'])
+        self.assertEqual(self.everything(), before)
+
+    def test_nonsense_choices_are_refused(self):
+        for bad in ('x', ['x'], {'main.tex': 'mine'}, {'main.tex': {'keep': 'both'}}, {'main.tex': {'keep': 'mine', 'mine': {'a': 1}}},
+                    {'main.tex': {'keep': 'mine', 'mine': 'x' * 201}}):
+            self.assertEqual(self.pull(choices=bad).get('code'), 'bad_choices', bad)
+
+    def test_githubs_side_of_a_file_can_be_read(self):
+        conflicts = self.conflicting()
+
+        def read(path, sha, client=None):
+            return (client or self.client).get(f'{self.url}/file', {'path': path, 'sha': sha})
+        self.assertEqual(read('win.tex', conflicts['win.tex']['theirs']).content, b'z\n')   # as it would be written
+        res = read('fig.png', conflicts['fig.png']['theirs'])
+        self.assertEqual((res.content, res['Content-Security-Policy'], res['X-Content-Type-Options']), (PNG + b'theirs', 'sandbox', 'nosniff'))
+        for sha in ('', 'main', '../../../user', 'A' * 40):
+            self.assertEqual(read('fig.png', sha).status_code, 404, sha)
+        self.assertFalse(read('fig.png', 'a' * 40).json()['ok'])
+        self.assertEqual(read('fig.png', conflicts['fig.png']['theirs'], APIClient()).status_code, 401)
 
 
 class InterruptedTests(PullCase):

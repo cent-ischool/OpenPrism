@@ -126,6 +126,8 @@ test('a conflict is said and changes nothing; a failed sync can be tried again',
   await page.keyboard.press('Control+End');
   await page.keyboard.type('% editable again');
   await panel(page).getByRole('button', { name: 'Pull', exact: true }).click();
+  await expect(page.getByTestId('github-conflicts-dialog')).toContainText('main.tex');
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('github-conflicts')).toContainText('main.tex');
   await expect.poll(() => editorText(page)).toContain('% editable again');
   expect(await editorText(page)).toContain('mine');
