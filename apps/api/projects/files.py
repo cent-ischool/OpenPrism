@@ -79,7 +79,7 @@ def _sync_live(project, path, content):
 
 
 class FileChanged(Exception):
-    """The file no longer has the text a write was based on; `content` is what it has now."""
+    """The file no longer has the text a write was based on; `content` is what it has now (apply_changes: its path)."""
 
     def __init__(self, content):
         super().__init__('The file changed in the meantime.')
@@ -147,14 +147,21 @@ def register_binary(project, path, key, size, content_type):
     return obj
 
 
+def as_text(path, data):
+    """The text a file of these bytes is stored as, or None for a binary: by extension, and only what a text column can
+    give back byte for byte (UTF-8, no NUL)."""
+    if not is_text_file(path) or b'\0' in data:
+        return None
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+
+
 def write_file(project, path, data, content_type=None):
     """Store bytes as text when the extension is a text type, otherwise as a binary object."""
-    if is_text_file(path):
-        try:
-            return write_text(project, path, data.decode('utf-8'))
-        except UnicodeDecodeError:
-            pass
-    return write_binary(project, path, data, content_type)
+    text = as_text(path, data)
+    return write_binary(project, path, data, content_type) if text is None else write_text(project, path, text)
 
 
 def read_text(project, path):
@@ -247,6 +254,24 @@ def copy_project_files(src_project, dst_project):
     ProjectFile.objects.bulk_create(new_rows)
 
 
+def fill_new_project(project, sources, staged):
+    """Give a project that has no files yet those in `sources` ({path: function returning its bytes}). Call it in the transaction that
+    creates the project; if that fails, delete the keys collected in `staged`. Returns {path: row}."""
+    rows = {}
+    for path, source in sources.items():
+        data = source()
+        text = as_text(path, data)
+        row = rows[path] = ProjectFile(project=project, path=safe_path(path), kind=ProjectFile.TEXT, content=text or '', size=len(data),
+                                       content_type='text/plain')
+        if text is None:
+            row.kind, row.s3_key = ProjectFile.BINARY, f'projects/{project.id}/{uuid.uuid4().hex}'
+            row.content_type = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+            staged.append(row.s3_key)
+            storage.put_bytes(row.s3_key, data, row.content_type)
+    ProjectFile.objects.bulk_create(rows.values(), batch_size=200)
+    return rows
+
+
 def storage_prefixes(project):
     """Everything a project has in object storage. Ask before deleting the row: its jobs cascade with it, and then
     nothing knows their ids any more (#137)."""
@@ -270,20 +295,30 @@ def delete_project(project):
 
 
 class Applied:
-    """What `apply_changes` staged in S3, so a caller whose own transaction fails afterwards can discard it."""
+    """What `apply_changes` staged in S3 (`keys`: {path: key}), so a caller whose own transaction fails afterwards can
+    discard it."""
 
-    def __init__(self, staged_keys):
-        self.staged_keys = staged_keys
+    def __init__(self, keys):
+        self.keys = keys
 
     def rollback(self):
-        storage.delete_keys(self.staged_keys)
+        storage.delete_keys(self.keys.values())
 
 
-def apply_changes(project, writes, removals):
+def state_of(row):
+    """What a file holds, in a form that differs whenever the content does (stored objects never change)."""
+    if row is None or row.kind == ProjectFile.DIR:
+        return None
+    return (row.kind, row.content if row.kind == ProjectFile.TEXT else row.s3_key)
+
+
+def apply_changes(project, writes, removals, expected=None):
     """Make a set of file changes all at once (version restore). Either every change lands or none does.
 
     `writes`: dicts {path, kind 'text'|'binary'|'dir', text, source_key, size, content_type}; a binary's bytes are
-    copied server-side from `source_key` into a new random key. `removals`: exact paths of rows to delete. Removals run
+    copied server-side from `source_key` (or are `data`, or in the local file `source`) into a new random key. `expected`:
+    {path: state_of(row)} the changes were worked out from; if one is different now, FileChanged is raised and nothing
+    is written. `removals`: exact paths of rows to delete. Removals run
     first, then folders, then files, so a path can turn from file to folder and back. Text writes reach open live rooms
     as edits, and the rooms of removed files close, as for any other write or delete. Binaries are staged in S3 before
     the database transaction and the replaced objects are deleted only after it commits (`transaction.on_commit`, so
@@ -293,12 +328,23 @@ def apply_changes(project, writes, removals):
         for w in writes:
             if w['kind'] == 'binary':
                 staged[w['path']] = f'projects/{project.id}/{uuid.uuid4().hex}'
-                storage.copy(w['source_key'], staged[w['path']])
+                if 'data' in w:
+                    storage.put_bytes(staged[w['path']], w['data'], w.get('content_type') or 'application/octet-stream')
+                elif 'source' in w:
+                    with open(w['source'], 'rb') as f:
+                        storage.put_bytes(staged[w['path']], f.read(), w.get('content_type') or 'application/octet-stream')
+                else:
+                    storage.copy(w['source_key'], staged[w['path']])
         old_keys = []
         with transaction.atomic():
             from collab import store
             store.lock_paths(project.id, [safe_path(p) for p in removals]
-                             + [safe_path(w['path']) for w in writes])
+                             + [safe_path(w['path']) for w in writes] + list(expected or ()))
+            if expected:
+                now = {r.path: r for r in project.files.select_for_update().filter(path__in=expected)}
+                for path, state in expected.items():
+                    if state_of(now.get(path)) != state:
+                        raise FileChanged(path)
             for path in removals:
                 path = safe_path(path)
                 if project.files.filter(path=path, kind=ProjectFile.TEXT).exists():  # not for a folder: its files may stay
@@ -338,4 +384,4 @@ def apply_changes(project, writes, removals):
     except Exception:
         storage.delete_keys(staged.values())
         raise
-    return Applied(list(staged.values()))
+    return Applied(staged)

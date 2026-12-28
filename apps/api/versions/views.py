@@ -147,10 +147,10 @@ def version_file(request, pk, version_id):
     blob = VersionBlob.objects.filter(project=project, sha256=entry['sha256']).first()
     if blob is None:
         raise NotFound('File content is no longer stored')
-    if blob.kind == VersionBlob.TEXT:
-        return Response({'ok': True, 'kind': 'text', 'path': path, 'content': blob.text})
+    if entry['kind'] == 'text':
+        return Response({'ok': True, 'kind': 'text', 'path': path, 'content': blob.as_text()})
     ext = '.' + path.rsplit('.', 1)[-1].lower() if '.' in path.rsplit('/', 1)[-1] else ''
-    resp = HttpResponse(storage.get_bytes(blob.s3_key), content_type=BLOB_TYPES.get(ext) or blob.content_type or 'application/octet-stream')
+    resp = HttpResponse(blob.as_bytes(), content_type=BLOB_TYPES.get(ext) or blob.content_type or 'application/octet-stream')
     if resp['Content-Type'] not in INERT_TYPES:
         resp['Content-Security-Policy'] = 'sandbox'  # user-supplied SVG/HTML must not run script in our origin
     resp['X-Content-Type-Options'] = 'nosniff'
@@ -218,8 +218,10 @@ def versions_diff(request, pk):
 
 def _write_of(entry, blob):
     """The `apply_changes` write that puts a version's file back."""
-    return {'path': entry['path'], 'kind': entry['kind'], 'text': blob.text, 'source_key': blob.s3_key,
-            'size': entry['size'], 'content_type': blob.content_type}
+    write = {'path': entry['path'], 'kind': entry['kind'], 'size': entry['size'], 'content_type': blob.content_type}
+    if entry['kind'] == 'text':
+        return {**write, 'text': blob.as_text()}
+    return {**write, 'source_key': blob.s3_key} if blob.kind == VersionBlob.BINARY else {**write, 'data': blob.as_bytes()}
 
 
 @api_view(['POST'])

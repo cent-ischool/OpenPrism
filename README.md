@@ -179,6 +179,10 @@ In the editor's right rail choose **Zotero**, paste an API key created at https:
 
 The values in `.env.sample` (all-zero Garage secrets, `dev-insecure-change-me`) are for local development only. Never reuse them on a shared deployment.
 
+### GitHub
+
+Link a project to a folder of a GitHub repository, pull in the tables and figures your analysis writes, and push your text back. The user guide is [docs/github.md](docs/github.md).
+
 ## Reporting issues and planning
 
 Bugs and ideas are GitHub issues: use **New issue** and pick *Bug report* or *Feature request* (the form asks for the version shown at the bottom of the account menu). Maintainers label each issue with a priority (`priority:P0`-`P3`), a type (`type:*`) and, once scheduled, a release (`vX.Y.Z` label and milestone). The milestones are the roadmap.

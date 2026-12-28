@@ -259,6 +259,8 @@
 .account-methods dt { color: var(--text-2); }
 .account-methods dd { margin: 0; }
 .account-sub { margin: var(--sp-2) 0 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.account-steps { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); color: var(--text-2); }
+.account-steps a { color: var(--accent); }
 
 /* Viewing as someone else / previewing a role: a bar above whatever page is shown, which gets the remaining height */
 .mode-frame { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
@@ -271,3 +273,20 @@
 .mode-bar-text .op-select { display: inline-flex; width: auto; }
 .view-as-card { display: grid; justify-items: center; gap: var(--sp-4); max-width: 420px; text-align: center; color: var(--text); }
 .view-as-card p { margin: 0; }
+
+/* GitHub: the editor's panel and the dialogs around it (GitHubPanel, RepoPicker, GitHubImportModal) */
+.gh-form { display: flex; flex-direction: column; gap: var(--sp-3); }
+.gh-link { display: flex; flex-direction: column; gap: var(--sp-1); overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.gh-link a, .gh-note a { color: var(--accent); }
+.gh-link > a { font-weight: var(--fw-semibold); }
+.gh-state { margin: 0; font-weight: var(--fw-medium); }
+.gh-note { margin: 0; color: var(--text-2); font-size: var(--fs-sm); }
+.gh-files { display: grid; gap: var(--sp-1); max-height: 260px; margin: var(--sp-2) 0 0; padding: 0; overflow: auto; list-style: none; font-size: var(--fs-xs); }
+.gh-all { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.gh-conflict { gap: var(--sp-3); overflow: auto; }
+.gh-conflict > .op-seg { align-self: flex-start; flex: none; }
+.gh-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--sp-3); }
+.gh-side { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; margin: 0; }
+.gh-side figcaption { font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.gh-side img { max-width: 100%; border: 1px solid var(--border); border-radius: var(--r-md); background: white; }
+.gh-path { font-family: var(--font-mono); overflow-wrap: anywhere; }

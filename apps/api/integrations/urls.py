@@ -1,8 +1,9 @@
 from django.urls import path
 
-from . import views
+from . import githubviews, views
 
 urlpatterns = [
+    path('integrations/github', githubviews.github_connection),
     path('integrations/zotero', views.zotero_connection),
     path('workspaces/<uuid:pk>/llm', views.workspace_llm),
     path('workspaces/<uuid:pk>/ai', views.workspace_ai),

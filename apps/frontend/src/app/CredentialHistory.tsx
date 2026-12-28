@@ -25,6 +25,7 @@ export function describeEvent(t: TFunction, e: CredentialEvent) {
   const last = e.lastFour ? ` (…${e.lastFour})` : '';
   const profile = typeof e.detail.profile === 'string' ? e.detail.profile : '';
   const what = e.kind === 'zotero' ? t('the Zotero key')
+    : e.kind === 'github' ? t('the GitHub token')
     : e.kind === 'user_mineru' ? t('the MinerU token')
       : e.kind === 'user_llm' ? (profile && profile !== 'llm' ? t('the {{profile}} AI key', { profile }) : t('the AI key'))
         : e.kind === 'ai_profile' ? (profile === 'mineru' ? t('the MinerU token') : t('the {{profile}} API key', { profile }))
