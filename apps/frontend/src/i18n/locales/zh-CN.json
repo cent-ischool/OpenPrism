@@ -1150,5 +1150,6 @@
   "{{key}} belongs to the browser.": "{{key}} 由浏览器使用。",
   "Use a letter, a digit or a function key.": "请使用字母、数字或功能键。",
   "Connecting to live editing…": "正在连接实时协作…",
-  "Live editing was not turned on, because your last changes could not be saved: {{error}}": "未开启实时协作，因为最近的更改无法保存：{{error}}"
+  "Live editing was not turned on, because your last changes could not be saved: {{error}}": "未开启实时协作，因为最近的更改无法保存：{{error}}",
+  "{{path}} could not be saved. Open it to try again. {{error}}": "无法保存 {{path}}。请打开该文件重试。{{error}}"
 }
