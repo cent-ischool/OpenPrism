@@ -557,51 +557,63 @@ class ArxivImportTests(ApiBase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def events(self, query, stream):
-        token = self.c.post('/api/url-token', {'scope': 'import'}, format='json').data['token']
+    def start(self, body, stream, client=None):
+        """(the POST's answer, the finished job as its owner polls it, the mocked download)"""
         with mock.patch('projects.arxiv_import.httpx.stream', return_value=stream) as m:
-            res = self.c.__class__().get('/api/projects/import-arxiv-sse', {**query, 'token': token})
-            body = b''.join(res.streaming_content).decode()
-        out = []
-        for block in body.strip().split('\n\n'):
-            lines = dict(l.split(': ', 1) for l in block.split('\n'))
-            out.append((lines['event'], json.loads(lines['data'])))
-        return res, out, m
+            res = (client or self.c).post('/api/projects/import-arxiv', body, format='json')
+        job_id = res.data.get('jobId')
+        return res, self.c.get(f'/api/jobs/{job_id}').data if job_id else None, m
 
     def test_imports_tarball_safely(self):
         link = tarfile.TarInfo('link.tex')
         link.type, link.linkname = tarfile.SYMTYPE, '/etc/passwd'
         tar = make_tar({'main.tex': b'\\documentclass{article}', 'figs/a.png': b'\x89PNG', '../evil.tex': b'x', '/abs.tex': b'x', 'link.tex': link})
-        res, events, m = self.events({'arxivIdOrUrl': 'https://arxiv.org/abs/1706.03762v7', 'projectName': 'Attn'}, FakeStream(body=tar))
-        self.assertEqual(res['Content-Type'], 'text/event-stream')
+        res, job, m = self.start({'arxivIdOrUrl': 'https://arxiv.org/abs/1706.03762v7', 'projectName': 'Attn'}, FakeStream(body=tar))
+        self.assertEqual(res.status_code, 200)
         self.assertEqual(m.call_args.args[:2], ('GET', 'https://arxiv.org/e-print/1706.03762'))
-        kinds = [k for k, _ in events]
-        self.assertEqual(kinds[-1], 'done')
-        self.assertIn('progress', kinds)
-        project = events[-1][1]['project']
-        self.assertEqual(project['name'], 'Attn')
-        tree = [i['path'] for i in self.c.get(f"/api/projects/{project['id']}/tree").data['items'] if i['type'] == 'file']
+        self.assertEqual((job['type'], job['status'], job['result']['ok']), ('import', 'success', True))
+        project = Project.objects.get(pk=job['result']['projectId'])
+        self.assertEqual(project.name, 'Attn')
+        tree = [i['path'] for i in self.c.get(f'/api/projects/{project.id}/tree').data['items'] if i['type'] == 'file']
         self.assertEqual(tree, ['figs/a.png', 'main.tex'])  # escaping, absolute and symlink members were skipped
 
     def test_single_gzipped_tex_file(self):
         import gzip
-        res, events, _ = self.events({'arxivIdOrUrl': '1706.03762'}, FakeStream(body=gzip.compress(b'\\documentclass{article}')))
-        self.assertEqual(events[-1][0], 'done')
-        self.assertEqual(events[-1][1]['project']['name'], 'arxiv-1706.03762')
-        pid = events[-1][1]['project']['id']
+        _, job, _ = self.start({'arxivIdOrUrl': '1706.03762'}, FakeStream(body=gzip.compress(b'\\documentclass{article}')))
+        pid = job['result']['projectId']
+        self.assertEqual(Project.objects.get(pk=pid).name, 'arxiv-1706.03762')
         self.assertEqual(self.c.get(f'/api/projects/{pid}/file', {'path': 'main.tex'}).data['content'], '\\documentclass{article}')
 
-    def test_failures_emit_error_and_leave_no_project(self):
+    def test_failures_are_reported_and_leave_no_project(self):
         for stream, expected in ((FakeStream(status=404), 'arXiv download failed: arXiv download failed: 404'),
                                  (FakeStream(body=b'not an archive at all'), 'not a recognised archive')):
-            res, events, _ = self.events({'arxivIdOrUrl': '1706.03762'}, stream)
-            self.assertEqual(events[-1][0], 'error')
-            self.assertIn(expected, events[-1][1]['error'])
+            _, job, _ = self.start({'arxivIdOrUrl': '1706.03762'}, stream)
+            self.assertEqual((job['status'], job['result']), ('failed', None))
+            self.assertIn(expected, job['error'])
         self.assertEqual(Project.objects.count(), 0)
-        res, events, m = self.events({'arxivIdOrUrl': ''}, FakeStream())
-        self.assertEqual(events, [('error', {'error': 'Invalid arXiv ID.'})])
+        res, job, m = self.start({'arxivIdOrUrl': ''}, FakeStream())
+        self.assertEqual((res.data, job), ({'ok': False, 'error': 'Invalid arXiv ID.'}, None))
         m.assert_not_called()
 
-    def test_requires_auth(self):
+    def test_the_request_only_queues_and_the_job_shows_progress_to_its_owner(self):
+        with mock.patch('projects.views.import_arxiv.delay') as delay:
+            res = self.c.post('/api/projects/import-arxiv', {'arxivIdOrUrl': '1706.03762'}, format='json')
+        self.assertEqual(res.data['status'], 'queued')
+        job = Job.objects.get()
+        delay.assert_called_once_with(str(job.id))
+        url = f'/api/jobs/{job.id}'
+        self.assertIsNone(self.c.get(url).data['progress'])
+        job.status, job.result = Job.RUNNING, {'progress': {'phase': 'download', 'percent': 40}}
+        job.save()
+        self.assertEqual(self.c.get(url).data['progress'], {'phase': 'download', 'percent': 40})
+        self.assertEqual(client_for(make_user('other@example.com')).get(url).status_code, 404)
+
+    def test_who_may_import(self):
         from rest_framework.test import APIClient
-        self.assertEqual(APIClient().get('/api/projects/import-arxiv-sse', {'arxivIdOrUrl': '1706.03762'}).status_code, 401)
+        body = {'arxivIdOrUrl': '1706.03762'}
+        self.assertEqual(self.start(body, FakeStream(), APIClient())[0].status_code, 401)
+        theirs = Project.objects.get(pk=client_for(make_user('other@example.com')).post('/api/projects', {'name': 'X'}, format='json').data['id'])
+        res, _, m = self.start({**body, 'workspaceId': str(theirs.workspace_id)}, FakeStream())
+        self.assertEqual(res.status_code, 404)
+        m.assert_not_called()
+        self.assertFalse(Job.objects.exists())

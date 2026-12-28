@@ -23,11 +23,11 @@ browser --TLS--> Caddy --> any node :31081 (NodePort) --> Service web (Caddy) --
 | Setting | Why |
 |---|---|
 | `request_body { max_size 200MB }` | the app accepts 200 MB uploads (`MAX_UPLOAD_BYTES`); bigger bodies get 413 at the proxy |
-| `flush_interval -1` | arXiv import streams progress as server-sent events and live editing uses websockets (`/api/collab`); neither may be buffered |
+| `flush_interval -1` | a project export is streamed and live editing uses websockets (`/api/collab`); neither may be buffered |
 | `read_timeout` / `write_timeout` 1h | long jobs hold a connection with few bytes in flight; the web image sets no read timeout of its own |
 | `health_uri /healthz` | the web image's own health endpoint; a node that stops answering leaves rotation |
 | `stream_close_delay 5m` | a Caddy config reload does not drop every live-editing websocket at once |
-| `log { ... delete token }` | short-lived URL tokens travel in `?token=` (images, PDFs, event streams, websockets); they must not reach the access log |
+| `log { ... delete token }` | short-lived URL tokens travel in `?token=` (images, PDFs, websockets); they must not reach the access log |
 | `Strict-Transport-Security` | transport security; the web image already sets `Referrer-Policy` and `X-Content-Type-Options` |
 
 **Forwarded headers.** Caddy sets `X-Forwarded-For`, `-Proto` and `-Host` itself and *replaces* any the client sent (a

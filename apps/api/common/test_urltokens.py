@@ -35,20 +35,18 @@ class UrlTokenTests(ApiBase):
         self.assertTrue(res['token'].startswith('ut1.'))
         self.assertTrue(res['expiresAt'].endswith('Z'))
         self.assertEqual(self.blob(res['token']), 200)
-        self.assertEqual(APIClient().post('/api/url-token', {'scope': 'import'}, format='json').status_code, 401)
+        self.assertEqual(APIClient().post('/api/url-token', {'projectId': self.pid}, format='json').status_code, 401)
         self.assertEqual(self.mint(client_for(make_user('out@example.com'))).status_code, 404)  # not a member
         self.assertFalse(self.c.post('/api/url-token', {'scope': 'everything'}, format='json').data['ok'])
         # a URL token cannot mint another
-        self.assertEqual(APIClient().post(f"/api/url-token?token={res['token']}", {'scope': 'import'}, format='json').status_code, 401)
+        self.assertEqual(APIClient().post(f"/api/url-token?token={res['token']}", {'projectId': self.pid}, format='json').status_code, 401)
 
-    def test_a_token_opens_its_own_project_only_and_import_tokens_open_no_project(self):
+    def test_a_token_opens_its_own_project_only(self):
         token = self.mint().data['token']
         self.assertEqual(self.blob(token, self.other), 404)
         self.assertEqual(APIClient().get(f'/api/projects/{self.other}/versions', {'token': token}).status_code, 401)  # header-only endpoint
-        imp = self.c.post('/api/url-token', {'scope': 'import'}, format='json').data['token']
-        self.assertEqual(self.blob(imp), 404)
-        res = APIClient().get('/api/projects/import-arxiv-sse', {'arxivIdOrUrl': 'x', 'token': token})
-        self.assertEqual(res.status_code, 403)  # a project token cannot start an import
+        res = APIClient().post(f'/api/projects/import-arxiv?token={token}', {'arxivIdOrUrl': '2101.00001'}, format='json')
+        self.assertEqual(res.status_code, 401)  # nor does it start an import
 
     def test_every_url_endpoint_refuses_full_credentials(self):
         jwt = str(RefreshToken.for_user(self.user).access_token)
@@ -68,7 +66,6 @@ class UrlTokenTests(ApiBase):
         other_job = Job.objects.create(type=Job.COMPILE, user=self.user, project=Project.objects.get(pk=self.other),
                                        status=Job.SUCCESS, result={'pdfKey': version.pdf_key})
         self.assertEqual(APIClient().get(f'/api/jobs/{other_job.id}/pdf?token={good}').status_code, 404)
-        self.assertEqual(APIClient().get('/api/projects/import-arxiv-sse', {'arxivIdOrUrl': 'x', 'token': jwt}).status_code, 401)
 
     def test_expiry(self):
         with override_settings(URL_TOKEN_SECONDS=1):

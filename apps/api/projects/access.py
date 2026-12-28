@@ -37,7 +37,7 @@ def user_projects(user):
 class UrlTokenAuthentication(Authentication):
     """The usual header credentials (invite token, then JWT), or a scoped URL token (common.urltokens) in `?token=`.
 
-    Only for endpoints loaded by <img>/<object>/EventSource, which cannot set headers. `?token=` accepts nothing else:
+    Only for endpoints loaded by <img>/<object>, which cannot set headers. `?token=` accepts nothing else:
     an account's access token or an invite token in a URL is refused (401). request.auth is then the token's UrlClaims,
     which get_project()/allows_project() hold to its one project."""
     def authenticate(self, request):

@@ -1,4 +1,4 @@
-"""Download an arXiv source bundle and turn it into a project (port of the import-arxiv-sse route)."""
+"""Download an arXiv source bundle and turn it into a project (POST /api/projects/import-arxiv)."""
 import gzip
 import tarfile
 import tempfile

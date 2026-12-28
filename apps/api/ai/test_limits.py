@@ -91,10 +91,12 @@ class RateLimitTests(LimitBase):
 
     @override_settings(AI_RATE_PER_MINUTE=1)
     def test_arxiv_import_is_limited_too(self):
-        with mock.patch('projects.views.import_arxiv.delay'), mock.patch('projects.views.time.sleep', side_effect=StopIteration):
+        with mock.patch('projects.views.import_arxiv.delay') as delay:
             self.llm(cfg={'endpoint': 'https://x.test', 'apiKey': KEY})
-            res = self.c.get('/api/projects/import-arxiv-sse', {'arxivIdOrUrl': '2101.00001'})
-            self.assertIn(b'Too many requests', b''.join(res.streaming_content))
+            res = self.c.post('/api/projects/import-arxiv', {'arxivIdOrUrl': '2101.00001'}, format='json')
+            self.assertEqual(res.status_code, 429)
+            self.assertIn('Retry-After', res)
+            delay.assert_not_called()
 
 
 class ServerKeyTests(LimitBase):

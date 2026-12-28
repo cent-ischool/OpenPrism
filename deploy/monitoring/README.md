@@ -57,7 +57,7 @@ user, project or address.
 
 | Metric | |
 |---|---|
-| `openprism_http_requests_total{method,route,status}`, `openprism_http_request_duration_seconds{route}` | per api pod: `sum()`. Time until the response begins, so event streams do not distort it |
+| `openprism_http_requests_total{method,route,status}`, `openprism_http_request_duration_seconds{route}` | per api pod: `sum()`. Time until the response begins, so streamed downloads do not distort it |
 | `openprism_websockets_open` | per api pod: `sum()` |
 | `openprism_queue_messages{queue}`, `openprism_job_oldest_queued_seconds{type}` | waiting work |
 | `openprism_jobs{type,status}`, `openprism_jobs_finished_last_hour{type,outcome}` | `failed` includes documents that do not compile |
