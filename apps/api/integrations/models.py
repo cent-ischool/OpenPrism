@@ -16,6 +16,19 @@ class ZoteroConnection(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
 
 
+class GitHubConnection(models.Model):
+    """A user's GitHub access token, encrypted (integrations.crypto). Never serialised; read it with github.token_for()."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='github')
+    github_user_id = models.PositiveBigIntegerField()
+    username = models.CharField(max_length=100)
+    api_key_encrypted = models.BinaryField()   # the name reencrypt_credentials and backups expect
+    last_four = models.CharField(max_length=4)
+    expires_at = models.DateTimeField(null=True, blank=True)   # as GitHub reports it; null = it does not expire
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+
 class WorkspaceLlmConfig(models.Model):
     """The LLM provider a workspace's members use (endpoint, model, encrypted API key). Read it with
     llmconfig.workspace_llm_for(); the key is never serialised."""
@@ -59,7 +72,8 @@ class CredentialEvent(models.Model):
     material beyond the last four characters the UI already shows. Written only by integrations.audit.record()."""
     WORKSPACE_LLM, ZOTERO, USER_LLM, USER_MINERU = 'workspace_llm', 'zotero', 'user_llm', 'user_mineru'
     AI_PROFILE = 'ai_profile'   # any profile other than a workspace's llm, and every project override (detail says which)
-    KINDS = [(k, k) for k in (WORKSPACE_LLM, ZOTERO, USER_LLM, USER_MINERU, AI_PROFILE)]
+    GITHUB = 'github'
+    KINDS = [(k, k) for k in (WORKSPACE_LLM, ZOTERO, USER_LLM, USER_MINERU, AI_PROFILE, GITHUB)]
     SET, ROTATED, UPDATED, REMOVED = 'set', 'rotated', 'updated', 'removed'
     ACTIONS = [(a, a) for a in (SET, ROTATED, UPDATED, REMOVED)]
 

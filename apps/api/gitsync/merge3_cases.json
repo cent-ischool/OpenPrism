@@ -1,0 +1,19 @@
+[
+  {"name": "nobody changed anything", "base": "a\nb\n", "mine": "a\nb\n", "theirs": "a\nb\n", "merged": "a\nb\n"},
+  {"name": "only mine changed", "base": "a\nb\nc", "mine": "a\nB\nc", "theirs": "a\nb\nc", "merged": "a\nB\nc"},
+  {"name": "only theirs changed", "base": "a\nb\nc", "mine": "a\nb\nc", "theirs": "a\nb\nC", "merged": "a\nb\nC"},
+  {"name": "different lines", "base": "one\ntwo\nthree\nfour\nfive", "mine": "ONE\ntwo\nthree\nfour\nfive", "theirs": "one\ntwo\nthree\nfour\nFIVE", "merged": "ONE\ntwo\nthree\nfour\nFIVE"},
+  {"name": "neighbouring lines", "base": "one\ntwo\nthree", "mine": "one\nTWO\nthree", "theirs": "one\ntwo\nTHREE", "merged": "one\nTWO\nTHREE"},
+  {"name": "the same line", "base": "one\ntwo\nthree", "mine": "one\nmine\nthree", "theirs": "one\ntheirs\nthree", "merged": null},
+  {"name": "the same line, the same way", "base": "one\ntwo\nthree", "mine": "one\nsame\nthree", "theirs": "one\nsame\nthree", "merged": null},
+  {"name": "insertions at different places", "base": "one\ntwo\nthree", "mine": "zero\none\ntwo\nthree", "theirs": "one\ntwo\nthree\nfour", "merged": "zero\none\ntwo\nthree\nfour"},
+  {"name": "insertions at one place", "base": "one\ntwo", "mine": "one\nmine\ntwo", "theirs": "one\ntheirs\ntwo", "merged": null},
+  {"name": "a deletion and a change elsewhere", "base": "one\ntwo\nthree\nfour", "mine": "one\nthree\nfour", "theirs": "one\ntwo\nthree\nFOUR", "merged": "one\nthree\nFOUR"},
+  {"name": "a deleted line that was changed", "base": "one\ntwo\nthree", "mine": "one\nthree", "theirs": "one\nTWO\nthree", "merged": null},
+  {"name": "an insertion inside deleted lines", "base": "a\nb\nc\nd\ne", "mine": "a\ne", "theirs": "a\nb\nc\nnew\nd\ne", "merged": null},
+  {"name": "an insertion right before a changed line", "base": "a\nb\nc", "mine": "a\nnew\nb\nc", "theirs": "a\nB\nc", "merged": "a\nnew\nB\nc"},
+  {"name": "several edits on both sides", "base": "a\nb\nc\nd\ne\nf\ng\nh", "mine": "A\nb\nc\nd\nE\nf\ng\nh\ni", "theirs": "a\nb\nx\nc\nd\ne\nf\nh", "merged": "A\nb\nx\nc\nd\nE\nf\nh\ni"},
+  {"name": "a last line without a line break", "base": "a\nb\n", "mine": "a\nb", "theirs": "A\nb\n", "merged": "A\nb"},
+  {"name": "from an empty file on both sides", "base": "", "mine": "x", "theirs": "y", "merged": null},
+  {"name": "emptied here, untouched there", "base": "a\nb", "mine": "", "theirs": "a\nb", "merged": ""}
+]

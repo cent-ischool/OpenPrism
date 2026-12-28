@@ -59,7 +59,7 @@ import {
 import type { ArxivPaper, CommentThreadMeta, PdfFocus } from '../api/client';
 import { ensureUrlToken, getInviteToken } from '../api/auth';
 import { useUrlToken } from '../api/useUrlToken';
-import { createTwoFilesPatch } from 'diff';
+import { createTwoFilesPatch, diffLines } from 'diff';
 import { merge3 } from './merge3';
 import { SplitDiffView, buildSplitDiff } from './SplitDiff';
 import type { CompileOutcome } from '../latex/engine';
@@ -67,6 +67,7 @@ import * as Y from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
 import { CollabProvider } from '../collab/provider';
 import ZoteroPanel from './ZoteroPanel';
+import GitHubPanel from './GitHubPanel';
 import VersionsPanel from './VersionsPanel';
 import { parseCompileErrors } from './compileLog';
 import type { CompileError } from './compileLog';
@@ -178,7 +179,7 @@ const RIGHT_VIEW_OPTIONS = (t: (key: string) => string) => [
 ];
 
 type LeftView = 'files' | 'outline' | 'search';
-type RightTool = 'agent' | 'vision' | 'search' | 'zotero' | 'versions' | 'comments' | 'websearch' | 'plot' | 'review' | 'collab';
+type RightTool = 'agent' | 'vision' | 'search' | 'zotero' | 'versions' | 'github' | 'comments' | 'websearch' | 'plot' | 'review' | 'collab';
 type ViewMode = 'editor' | 'split' | 'pdf';
 
 const EDITOR_LAYOUT_KEY = 'openprism-editor-layout-v1';
@@ -1637,7 +1638,9 @@ export default function EditorPage() {
     fileLoadWaitersRef.current = [];
     waiters.forEach((resolve) => resolve());
   };
-  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current || joiningLive();
+  // A pull replaces files on the server: what would be typed meanwhile (not live) could only overwrite them.
+  const pullingRef = useRef(false);
+  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current || joiningLive() || (pullingRef.current && !collabActiveRef.current);
   const applyEditorLock = () => {
     cmViewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   };
@@ -1887,6 +1890,30 @@ export default function EditorPage() {
     });
     await refreshTree(true, true);
     if (activePath === path) await reloadOpenFile(path);
+  };
+
+  /** Before the project is compared with GitHub: everything typed is saved. A pull also locks a file that is not live. */
+  const beforeGitHubSync = async (lock: boolean) => {
+    if (viewing || !canWrite) return;
+    if (lock) {
+      pullingRef.current = true;
+      applyEditorLock();
+    }
+    await saveAllUnsaved();
+  };
+
+  const afterGitHubPull = async (paths: string[]) => {
+    try {
+      if (!paths.length) return;
+      setFiles((prev) => Object.fromEntries(Object.entries(prev).filter(([path]) => !paths.includes(path))));
+      const open = activePathRef.current;
+      const items = await refreshTree(true, true); // opens the main file itself if the open one is gone
+      if (paths.includes(open) && items.some((item) => item.path === open)) await reloadOpenFile(open);
+      setVersionsRefresh((n) => n + 1);
+    } finally {
+      pullingRef.current = false;
+      applyEditorLock();
+    }
   };
 
   const refreshTree = async (keepActive = true, fresh = false) => {
@@ -2156,7 +2183,7 @@ export default function EditorPage() {
     setIsDirty(false);
     if (!live?.synced) { // once in step, the shared text is newer than what was fetched
       setEditorValue(data.content);
-      if (!collabTextFile || live) setEditorDoc(data.content);
+      if (!collabTextFile || live) setEditorDoc(data.content, !switching);
       if (!collabTextFile) forgetUndo();
     }
     return data.content;
@@ -2170,15 +2197,28 @@ export default function EditorPage() {
     view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
   };
 
-  const setEditorDoc = useCallback((value: string) => {
+  /** `same`: a newer text of the file on screen. Only the lines that differ are replaced, so the caret stays where it is. */
+  const setEditorDoc = useCallback((value: string, same = false) => {
     const view = cmViewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
     if (current === value) return;
     suppressDirtyRef.current = true;
-    view.dispatch({
-      changes: { from: 0, to: current.length, insert: value }
-    });
+    const parts = same ? diffLines(current, value, { maxEditLength: 2000 }) : undefined; // undefined: too different to be worth it
+    if (!parts) {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+      return;
+    }
+    const changes: { from: number; to?: number; insert?: string }[] = [];
+    let pos = 0;
+    for (const part of parts) {
+      if (part.added) changes.push({ from: pos, insert: part.value });
+      else {
+        if (part.removed) changes.push({ from: pos, to: pos + part.value.length });
+        pos += part.value.length;
+      }
+    }
+    view.dispatch({ changes });
   }, []);
 
   const clearInlineSuggestion = useCallback(() => {
@@ -4690,6 +4730,7 @@ export default function EditorPage() {
     { id: 'zotero', label: t('Zotero'), icon: 'quote' },
     { id: 'comments', label: t('Comments'), icon: 'comment' },
     { id: 'versions', label: t('Versions'), icon: 'history' },
+    ...(getInviteToken() ? [] : [{ id: 'github', label: 'GitHub', icon: 'git-branch' } as const]),
     { id: 'websearch', label: t('Websearch'), icon: 'globe' },
     { id: 'vision', label: t('图像识别'), icon: 'scan' },
     { id: 'plot', label: t('绘图'), icon: 'bar-chart' },
@@ -5950,6 +5991,15 @@ export default function EditorPage() {
                       onRestoreFile={restoreFileInEditor}
                       currentPdf={(showingVersion ? showingVersion.backUrl : pdfUrl) || null}
                     />
+                  </div>
+                </div>
+              </>
+            ) : activeSidebar === 'github' && !getInviteToken() ? (
+              <>
+                <PanelHeader title="GitHub" side="right" onCollapse={() => setRightOpen(false)} collapseLabel={t('Collapse panel')} />
+                <div className="ed-panel-body">
+                  <div className="tools-body">
+                    <GitHubPanel projectId={projectId} canWrite={canWrite} beforeSync={beforeGitHubSync} afterPull={afterGitHubPull} />
                   </div>
                 </div>
               </>

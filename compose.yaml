@@ -73,6 +73,7 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-insecure-change-me}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-b3BlbnByaXNtLWRldi1rZXktbm90LXNlY3JldC0wMTI=}
       ZOTERO_API_BASE: ${ZOTERO_API_BASE:-https://api.zotero.org}
+      GITHUB_API_BASE: ${GITHUB_API_BASE:-https://api.github.com}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,api}
       LLM_ALLOW_PRIVATE_ENDPOINTS: ${LLM_ALLOW_PRIVATE_ENDPOINTS:-0} # 1 lets workspace admins point at a local model (Ollama, vLLM)
       AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-20/min} # sign-in, registration, email confirmation, per address
@@ -201,6 +202,17 @@ services:
     environment: *api-env
     depends_on:
       api: {condition: service_healthy}
+    volumes:
+      - ./apps/api:/app
+
+  # A stand-in for api.github.com, only for the browser tests (E2E_GITHUB=1): see CLAUDE.md, "GitHub".
+  fake-github:
+    image: ${COMPOSE_PROJECT_NAME:-openprism}-api
+    pull_policy: never
+    profiles: [e2e]
+    command: python -m common.fakegithub 9098
+    ports:
+      - "127.0.0.1:9098:9098"   # browser tests push to it from "another computer"
     volumes:
       - ./apps/api:/app
 

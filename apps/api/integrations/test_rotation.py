@@ -14,7 +14,7 @@ from projects.models import Workspace
 from projects.test_api import make_user
 
 from . import crypto
-from .models import AiProfile, UserCredential, WorkspaceLlmConfig, ZoteroConnection
+from .models import AiProfile, GitHubConnection, UserCredential, WorkspaceLlmConfig, ZoteroConnection
 
 OLD = base64.urlsafe_b64encode(b'o' * 32).decode()
 NEW = base64.urlsafe_b64encode(b'n' * 32).decode()
@@ -40,6 +40,8 @@ class EncryptionKeyRotationTests(TestCase):
         with override_settings(CREDENTIAL_ENCRYPTION_KEY=key):
             ZoteroConnection.objects.create(user=self.user, zotero_user_id=1, api_key_encrypted=crypto.encrypt('zot-SECRET'),
                                             last_four='CRET')
+            GitHubConnection.objects.create(user=self.user, github_user_id=1, username='g',
+                                            api_key_encrypted=crypto.encrypt('git-SECRET'), last_four='CRET')
             UserCredential.objects.create(user=self.user, profile='llm', api_key_encrypted=crypto.encrypt('user-SECRET'),
                                           last_four='CRET')
             WorkspaceLlmConfig.objects.create(workspace=self.ws, api_key_encrypted=crypto.encrypt('ws-SECRET'),
@@ -54,6 +56,7 @@ class EncryptionKeyRotationTests(TestCase):
 
     def plaintexts(self):
         return [crypto.decrypt(ZoteroConnection.objects.get().api_key_encrypted),
+                crypto.decrypt(GitHubConnection.objects.get().api_key_encrypted),
                 crypto.decrypt(UserCredential.objects.get().api_key_encrypted),
                 crypto.decrypt(WorkspaceLlmConfig.objects.get().api_key_encrypted),
                 crypto.decrypt(AiProfile.objects.get().api_key_encrypted),
@@ -62,7 +65,7 @@ class EncryptionKeyRotationTests(TestCase):
 
     def test_full_rotation_prepend_reencrypt_drop_old_key(self):
         self.seed_under(OLD)
-        expected = ['zot-SECRET', 'user-SECRET', 'ws-SECRET', 'profile-SECRET', 'TOTPSECRET', 'SEED']
+        expected = ['zot-SECRET', 'git-SECRET', 'user-SECRET', 'ws-SECRET', 'profile-SECRET', 'TOTPSECRET', 'SEED']
 
         # Step 1: the new key goes in front. Old values still open; nothing is rewritten yet.
         with override_settings(CREDENTIAL_ENCRYPTION_KEY=f'{NEW},{OLD}'):
@@ -71,11 +74,11 @@ class EncryptionKeyRotationTests(TestCase):
 
             # Dry run reports and writes nothing.
             before = bytes(ZoteroConnection.objects.get().api_key_encrypted)
-            self.assertIn('would rewrite 7', run())
+            self.assertIn('would rewrite 8', run())
             self.assertEqual(bytes(ZoteroConnection.objects.get().api_key_encrypted), before)
 
             # Step 2: re-encrypt.
-            self.assertIn('rewrote 7', run('--apply'))
+            self.assertIn('rewrote 8', run('--apply'))
             self.assertEqual(self.plaintexts(), expected)
             self.assertTrue(crypto.is_current(bytes(ZoteroConnection.objects.get().api_key_encrypted)))
             # A second run finds nothing to do.
@@ -100,7 +103,7 @@ class EncryptionKeyRotationTests(TestCase):
         with override_settings(CREDENTIAL_ENCRYPTION_KEY=f'{NEW},{OLD}'):
             run('--apply')
         with override_settings(CREDENTIAL_ENCRYPTION_KEY=f'{THIRD},{NEW}'):
-            self.assertIn('rewrote 7', run('--apply'))
+            self.assertIn('rewrote 8', run('--apply'))
         with override_settings(CREDENTIAL_ENCRYPTION_KEY=THIRD):
             self.assertEqual(self.plaintexts()[0], 'zot-SECRET')
 

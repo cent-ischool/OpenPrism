@@ -56,12 +56,17 @@ def _store_blobs(project, entries):
                                        content_type=e.get('content_type', ''))
 
 
-def record(project, entries, pdf, main_file, engine, job=None, user=None, log=None):
+def record_saved(project, entries, user=None):
+    """Save the project as it is, without a compile. The latest version will do if it has exactly these files."""
+    return record(project, entries, None, '', '', user=user, status=ProjectVersion.SAVED)
+
+
+def record(project, entries, pdf, main_file, engine, job=None, user=None, log=None, status=None):
     """Save a version unless nothing changed since the latest one. `pdf` None means the compile failed: the version is
     recorded with status failed and no PDF. `log` (the job's capped log) is stored beside it. Returns (version, created)."""
     manifest = manifest_of(entries)
     digest = hash_manifest(manifest)
-    status = ProjectVersion.SUCCESS if pdf else ProjectVersion.FAILED
+    status = status or (ProjectVersion.SUCCESS if pdf else ProjectVersion.FAILED)
     version_id = uuid.uuid4()
     key = pdf_key(project.id, version_id) if pdf else ''
     lkey = log_key(project.id, version_id) if log is not None else ''
@@ -72,6 +77,8 @@ def record(project, entries, pdf, main_file, engine, job=None, user=None, log=No
             Project.objects.select_for_update().get(pk=project.pk)  # serialises numbering and the "unchanged?" check
             latest = project.versions.first()
             if latest and (latest.manifest_hash, latest.main_file, latest.engine, latest.status) == (digest, main_file, engine, status):
+                return latest, False
+            if latest and status == ProjectVersion.SAVED and latest.manifest_hash == digest:
                 return latest, False
             _store_blobs(project, entries)
             if key:
