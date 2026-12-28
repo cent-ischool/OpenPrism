@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { CSSProperties, Dispatch, MouseEvent, SetStateAction, RefObject, MutableRefObject, DragEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -2389,6 +2390,26 @@ export default function EditorPage() {
       }
     };
   }, [activePath, editorValue, isDirty, saveActiveFile, collabEnabled]);
+
+  /** Turn live editing on. The editor then takes the server's text, so what autosave has not written yet goes first (#302). */
+  const startLiveEditing = async () => {
+    if (collabEnabled) return;
+    const path = activePath;
+    const text = () => cmViewRef.current?.state.doc.toString() ?? editorValue;
+    try {
+      let saved = isDirty ? null : text();
+      while (path && activePathRef.current === path && text() !== saved) { // again for what is typed during the save
+        const current = text();
+        const res = await writeFile(projectId, path, current);
+        if (!res.ok) throw new Error((res as { error?: string }).error || 'error');
+        saved = current;
+      }
+    } catch (err) {
+      setStatus(t('Live editing was not turned on, because your last changes could not be saved: {{error}}', { error: String(err) }));
+      return;
+    }
+    flushSync(() => setCollabEnabled(true)); // joins (and locks the editor) now, before another key can arrive
+  };
 
   const createBibFile = async () => {
     if (!projectId) return;
@@ -5425,7 +5446,7 @@ export default function EditorPage() {
                       />
                       <button
                         className="op-btn op-btn-secondary"
-                        onClick={() => setCollabEnabled((prev) => !prev)}
+                        onClick={() => { if (collabEnabled) setCollabEnabled(false); else void startLiveEditing(); }}
                         disabled={viewing || !activePath || !isTextPath(activePath)}
                       >
                         {collabEnabled ? t('断开') : t('连接')}
@@ -5435,7 +5456,7 @@ export default function EditorPage() {
                       <InviteLinks
                         projectId={projectId}
                         linkFor={(token) => `${(normalizeServerUrl(collabServer) || window.location.origin).replace(/\/$/, '')}/collab?token=${encodeURIComponent(token)}`}
-                        onCreated={() => setCollabEnabled(true)}
+                        onCreated={() => void startLiveEditing()}
                         onStatus={setStatus}
                       />
                     )}
