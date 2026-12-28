@@ -53,8 +53,6 @@ spec:
           monitoring:
             stack:
               enabled: true
-              # v0.2.4's own v0.28.0 does not know the mail relay's CA. Drop this line once a later release is deployed.
-              alertmanagerImage: prom/alertmanager:v0.35.1
     - repoURL: https://github.com/cent-ischool/OpenPrism.git    # the SealedSecrets for this namespace
       targetRevision: main
       path: deploy/argocd/secrets
