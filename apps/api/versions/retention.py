@@ -39,13 +39,14 @@ def collect_blobs(project):
 
 def prune_project(project, keep=None, keep_failed=None, max_age_days=None):
     """Keep the newest `keep` unnamed successful versions (VERSION_KEEP_UNNAMED) and, counted separately so a run of
-    failures never pushes good versions out, the newest `keep_failed` unnamed failed ones (VERSION_KEEP_FAILED). Both
-    are at least 1, so the latest of each stays. With `max_age_days` (the workspace's version_retention_days), unnamed
+    failures never pushes good versions out, the newest `keep_failed` unnamed failed ones (VERSION_KEEP_FAILED). Those
+    saved without a compile are counted apart too, up to `keep`. All are at least 1, so the latest of each stays. With `max_age_days` (the workspace's version_retention_days), unnamed
     versions older than that go too, except the project's newest version. Named versions are never deleted."""
     keep = max(1, settings.VERSION_KEEP_UNNAMED if keep is None else keep)
     keep_failed = max(1, settings.VERSION_KEEP_FAILED if keep_failed is None else keep_failed)
     unnamed = project.versions.filter(name='')  # newest first: the slices are the oldest
     doomed = {v.pk: v for v in [*unnamed.filter(status=ProjectVersion.SUCCESS)[keep:],
+                                *unnamed.filter(status=ProjectVersion.SAVED)[keep:],
                                 *unnamed.filter(status=ProjectVersion.FAILED)[keep_failed:]]}
     if max_age_days:
         newest = project.versions.values_list('pk', flat=True).first()
@@ -60,7 +61,8 @@ def prune_all():
     crowded = set(Project.objects.annotate(
         ok=Count('versions', filter=unnamed & Q(versions__status=ProjectVersion.SUCCESS)),
         failed=Count('versions', filter=unnamed & Q(versions__status=ProjectVersion.FAILED)),
-    ).filter(Q(ok__gt=keep) | Q(failed__gt=keep_failed)).values_list('pk', flat=True))
+        saved=Count('versions', filter=unnamed & Q(versions__status=ProjectVersion.SAVED)),
+    ).filter(Q(ok__gt=keep) | Q(saved__gt=keep) | Q(failed__gt=keep_failed)).values_list('pk', flat=True))
     aged = set(Project.objects.filter(workspace__version_retention_days__isnull=False).values_list('pk', flat=True))
     projects = Project.objects.filter(pk__in=crowded | aged).select_related('workspace')
     return sum(prune_project(p, keep, keep_failed, p.workspace.version_retention_days) for p in projects.iterator())

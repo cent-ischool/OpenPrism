@@ -1,0 +1,150 @@
+"""GitHub repositories and the link between a project and one of them (#231)."""
+from rest_framework.decorators import api_view
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+
+from accounts.viewas import viewing
+from common import ratelimit
+from integrations.github import GitHubError
+from jobs.models import Job
+from jobs.tasks import ACTIVE
+from projects.access import get_project
+from projects.models import Membership
+
+from . import remote as gh
+from . import tasks
+from .models import ProjectRepo
+
+PER_MINUTE = 60
+
+
+def _github(fn):
+    """GitHub's refusals, and wrong input, become {ok: false, error, code}."""
+    def wrapper(request, *args, **kwargs):
+        if request.method != 'GET' or not args and not kwargs:   # reading a project's link does not call GitHub
+            ratelimit.enforce('github', request.user, PER_MINUTE)
+        try:
+            return fn(request, *args, **kwargs)
+        except GitHubError as exc:
+            return Response({'ok': False, 'error': str(exc), 'code': exc.code})
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
+def _body(request):
+    return request.data if isinstance(request.data, dict) else {}
+
+
+@api_view(['GET'])
+@_github
+def repositories(request):
+    return Response({'ok': True, 'repositories': gh.repositories(request.user)})
+
+
+@api_view(['GET'])
+@_github
+def repository(request):
+    """?repo=owner/name[&branch=]: its branches, and the folders of one (the default branch unless given)."""
+    with gh.Remote(request.user, request.query_params.get('repo')) as remote:
+        info = remote.info()
+        branch = gh.clean_branch(request.query_params.get('branch')) or info['default_branch']
+        folders, more = remote.folders(remote.head(branch))
+        return Response({'ok': True, 'name': info['name'], 'private': info['private'], 'defaultBranch': info['default_branch'],
+                         'branch': branch, 'branches': remote.branches(), 'folders': folders, 'moreFolders': more})
+
+
+@api_view(['POST'])
+@_github
+def import_start(request):
+    """New project from {repo, branch, folder?, name?, workspaceId?}. Poll GET /api/jobs/<jobId>: `progress`, then
+    `result: {ok, projectId, skipped}`."""
+    from projects.views import _default_workspace
+    b = _body(request)
+    repo, branch, folder = gh.parse_name(b.get('repo')), gh.clean_branch(b.get('branch')), gh.clean_folder(b.get('folder'))
+    if not branch:
+        raise GitHubError('Choose a branch.', 'bad_branch')
+    gh.github.token_for(request.user)   # not connected: say so now
+    name = str(b.get('name') or '').strip()[:200] or (folder.split('/')[-1] if folder else repo.split('/')[1])
+    workspace = _default_workspace(request.user, b.get('workspaceId'))
+    job = Job.objects.create(type=Job.IMPORT, user=request.user, params={
+        'repo': repo, 'branch': branch, 'folder': folder, 'name': name, 'workspaceId': str(workspace.id)})
+    tasks.import_project.delay(str(job.id))
+    return Response({'ok': True, 'jobId': str(job.id), 'status': job.status})
+
+
+def _access(request, pk):
+    """(project, can link). Everyone in the workspace sees the link; its owners and admins, and the project's creator
+    with a write role, change it. Invite guests get nothing."""
+    if getattr(request.user, 'is_guest', False):
+        raise PermissionDenied('Only workspace members can use GitHub.')
+    project = get_project(request, pk)
+    role = Membership.objects.get(workspace=project.workspace_id, user=request.user).role
+    can_link = role in Membership.ADMIN_ROLES or (project.created_by_id == request.user.id and role in Membership.WRITE_ROLES)
+    return project, can_link and not viewing(request)
+
+
+def _iso(when):
+    return when.isoformat().replace('+00:00', 'Z') if when else None
+
+
+def link_json(link, can_link):
+    if link is None:
+        return {'ok': True, 'linked': False, 'canLink': can_link}
+    by = link.synced_by
+    return {'ok': True, 'linked': True, 'canLink': can_link, 'repo': link.full_name, 'branch': link.branch, 'folder': link.folder,
+            'lastCommit': link.last_commit or None, 'syncedAt': _iso(link.synced_at),
+            'syncedBy': (by.name or by.email) if by else None, 'skipped': link.skipped}
+
+
+@api_view(['GET', 'PUT', 'DELETE'])
+@_github
+def project_link(request, pk):
+    """The project's link. PUT {repo, branch, folder?} makes it (nothing is copied: the first pull or push compares both
+    sides); DELETE removes it. No files change on either side."""
+    project, can_link = _access(request, pk)
+    link = ProjectRepo.objects.select_related('synced_by').filter(project=project).first()
+    if request.method == 'GET':
+        return Response(link_json(link, can_link))
+    if not can_link:
+        raise PermissionDenied('Only workspace admins and the project\'s creator can change the GitHub link.')
+    if request.method == 'DELETE':
+        ProjectRepo.objects.filter(project=project).delete()
+        return Response(link_json(None, can_link))
+    if link is not None:
+        raise GitHubError('This project is already linked. Unlink it first.', 'linked')
+    b = _body(request)
+    branch, folder = gh.clean_branch(b.get('branch')), gh.clean_folder(b.get('folder'))
+    with gh.Remote(request.user, b.get('repo')) as remote:
+        info = remote.info()
+        branch = branch or info['default_branch']
+        remote.listing(remote.head(branch), folder)   # exists, and is not too large to sync
+    link, created = ProjectRepo.objects.get_or_create(project=project, defaults={
+        'github_id': info['id'], 'full_name': info['name'], 'branch': branch, 'folder': folder, 'linked_by': request.user})
+    if not created:
+        raise GitHubError('This project is already linked. Unlink it first.', 'linked')
+    return Response(link_json(link, can_link))
+
+
+def _start(request, pk, task, params):
+    """Queue a sync of a linked project for someone who may write to it and has a connection of their own."""
+    project, _ = _access(request, pk)
+    get_project(request, pk, write=True)
+    if not ProjectRepo.objects.filter(project=project).exists():
+        raise GitHubError('This project is not linked to a repository.', 'not_linked')
+    gh.github.token_for(request.user)
+    running = Job.objects.filter(project=project, type=Job.GITHUB, status__in=ACTIVE).first()
+    if running:
+        return Response({'ok': False, 'code': 'busy', 'jobId': str(running.id),
+                         'error': 'This project is being synced already. Wait for that to finish.'})
+    job = Job.objects.create(type=Job.GITHUB, user=request.user, project=project, params=params)
+    task.delay(str(job.id))
+    return Response({'ok': True, 'jobId': str(job.id), 'status': job.status})
+
+
+@api_view(['POST'])
+@_github
+def pull(request, pk):
+    """Bring GitHub's changes in. Poll GET /api/jobs/<jobId>; `result` is {ok, pulled: true, upToDate, added, updated,
+    deleted, merged, unpushed, skipped, versionId, versionNumber, commit}, or {pulled: false, conflicts} and nothing was
+    written."""
+    return _start(request, pk, tasks.pull, {})
