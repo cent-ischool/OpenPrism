@@ -8,6 +8,7 @@ import type { SignIn, LinkedProvider, MfaSetup, MfaStatus, Passkey } from '../ap
 import { useAuth } from '../auth/AuthProvider';
 import { MIN_PASSWORD } from './PasswordPages';
 import CredentialHistory from './CredentialHistory';
+import GitHubSection from './GitHubSection';
 
 const METHOD_LABELS: Record<string, string> = { password: 'Password', 'password+code': 'Password and code', passkey: 'Passkey', google: 'Google', orcid: 'ORCID' };
 
@@ -582,6 +583,7 @@ function CommentMailSection() {
 /** /account: the signed-in user's own settings. */
 export default function AccountPage() {
   const { t } = useTranslation();
+  const [keysChanged, setKeysChanged] = useState(0);
   const { state } = useAuth();
   const account = state.status === 'user' ? state.account : null;
   return (
@@ -599,11 +601,12 @@ export default function AccountPage() {
         <TwoFactorSection />
         <PasskeysSection />
         <LinkedAccountsSection />
+        <GitHubSection onChanged={() => setKeysChanged((n) => n + 1)} />
         <CommentMailSection />
         <section className="account-section" aria-labelledby="account-keys">
           <h2 id="account-keys">{t('Your keys')}</h2>
-          <p>{t('When your Zotero key and your own AI keys were set, replaced or removed.')}</p>
-          <CredentialHistory load={myCredentialEvents} />
+          <p>{t('When your GitHub token, your Zotero key and your own AI keys were set, replaced or removed.')}</p>
+          <CredentialHistory load={myCredentialEvents} reloadKey={keysChanged} />
         </section>
         <DeleteAccountSection />
         </>)}

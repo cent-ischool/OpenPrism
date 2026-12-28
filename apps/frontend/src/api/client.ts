@@ -1153,6 +1153,28 @@ export function moveProjectApi(projectId: string, workspaceId: string) {
   return request<{ ok: boolean; project: ProjectMeta }>(`/api/projects/${projectId}/workspace`, { method: 'PATCH', body: JSON.stringify({ workspaceId }) });
 }
 
+// ---- GitHub ---------------------------------------------------------------------------------------------------------
+
+export interface GitHubStatus {
+  ok: boolean;
+  connected?: boolean;
+  username?: string;
+  lastFour?: string;
+  /** null: the token does not expire */
+  expiresAt?: string | null;
+  error?: string;
+}
+
+export function githubStatus() {
+  return request<GitHubStatus>('/api/integrations/github');
+}
+export function githubConnect(token: string) {
+  return request<GitHubStatus>('/api/integrations/github', { method: 'PUT', body: JSON.stringify({ token }) });
+}
+export function githubDisconnect() {
+  return request<GitHubStatus>('/api/integrations/github', { method: 'DELETE' });
+}
+
 // ---- Zotero ---------------------------------------------------------------------------------------------------------
 
 export interface ZoteroStatus {
@@ -1360,7 +1382,7 @@ export function removeAiKey(profile: AiKeyProfile) {
 export interface CredentialEvent {
   id: string;
   createdAt: string;
-  kind: 'workspace_llm' | 'zotero' | 'user_llm' | 'user_mineru' | 'ai_profile';
+  kind: 'workspace_llm' | 'zotero' | 'user_llm' | 'user_mineru' | 'ai_profile' | 'github';
   action: 'set' | 'rotated' | 'updated' | 'removed';
   /** the key's last four characters after the change ('' when removed) */
   lastFour: string;
@@ -1399,7 +1421,8 @@ export interface ProjectVersionMeta {
   /** Number of the version this one was restored from. */
   restoredFrom: number | null;
   /** A failed compile is kept as a version with no PDF, so users can see what broke it. */
-  status: 'success' | 'failed';
+  /** saved: the files before a pull from GitHub; no compile, so no PDF, log or main file */
+  status: 'success' | 'failed' | 'saved';
   /** Whether the compile log was kept (versions from before v0.0.4.1 have none). */
   hasLog: boolean;
 }

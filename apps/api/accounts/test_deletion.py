@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 
-from integrations.models import ZoteroConnection
+from integrations.models import GitHubConnection, ZoteroConnection
 from projects import files, storage
 from projects.models import Membership, Project, Workspace
 from projects.test_api import ApiBase, client_for, make_user
@@ -19,6 +19,7 @@ class DeleteAccountTests(ApiBase):
         files.write_binary(project, 'fig.png', b'\x89PNG', 'image/png')
         key = project.files.get(path='fig.png').s3_key
         solo = self.c.post('/api/workspaces', {'name': 'Solo team'}, format='json').data['workspace']['id']
+        GitHubConnection.objects.create(user=self.user, github_user_id=1, username='g', api_key_encrypted=b'x', last_four='1234')
         ZoteroConnection.objects.create(user=self.user, zotero_user_id=1, username='z', api_key_encrypted=b'x', last_four='1234')
         res = self.delete()
         self.assertEqual(res.data, {'ok': True})
@@ -26,6 +27,7 @@ class DeleteAccountTests(ApiBase):
         self.assertFalse(Project.objects.filter(pk=pid).exists())
         self.assertFalse(Workspace.objects.filter(pk=solo).exists())
         self.assertFalse(ZoteroConnection.objects.exists())
+        self.assertFalse(GitHubConnection.objects.exists())
         with self.assertRaises(Exception):
             storage.get_bytes(key)  # the binary is gone from object storage
 

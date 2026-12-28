@@ -71,7 +71,7 @@ def job_json(job):
     }
     if job.status in ACTIVE and job.type == Job.AGENT:
         out['partialText'] = partial.get(job.pk)  # what the model has written so far (in-place edits)
-    if job.status in ACTIVE and job.type == Job.IMPORT:
+    if job.status in ACTIVE and job.type in (Job.IMPORT, Job.GITHUB):
         out['progress'] = job.result.get('progress')  # {phase, percent (-1 = unknown), received?, total?}
     if job.status not in ACTIVE and job.type == Job.COMPILE:
         r = job.result

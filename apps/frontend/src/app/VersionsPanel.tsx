@@ -186,7 +186,7 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
               {new Date(v.createdAt).toLocaleString()}
               {v.createdBy ? ` · ${v.createdBy.name}` : ''}
             </span>
-            <span className="muted">{`${v.mainFile} · ${v.engine}`}</span>
+            <span className="muted">{v.status === 'saved' ? t('Saved before a pull from GitHub') : `${v.mainFile} · ${v.engine}`}</span>
           </button>
         ))}
       </div>
@@ -197,7 +197,9 @@ export default function VersionsPanel({ projectId, refreshKey, viewingId, onView
           <div className="tool-title">{t('Version #{{n}}', { n: selected.number })}</div>
           <div className="muted">{selected.fileCount === 1 ? t('1 file') : t('{{count}} files', { count: selected.fileCount })}</div>
           <div className="row">
-            {selected.status === 'failed' ? (
+            {selected.status === 'saved' ? (
+              <span className="muted">{t('This version was not compiled, so it has no PDF.')}</span>
+            ) : selected.status === 'failed' ? (
               <Button variant="primary" size="sm" icon="alert-circle" data-testid="version-open-log" onClick={() => void openLog(selected)} disabled={!selected.hasLog}>
                 {t('Open log')}
               </Button>
