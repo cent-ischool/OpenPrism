@@ -42,7 +42,7 @@ Make it private, encrypted at rest and, if the provider offers it, versioned: it
 
 - `worker-ai` checks every hour. If the last run failed, or the last good one is older than `backup.maxAgeHours` (30), every
   superadmin gets a mail, at most one a day. A CronJob that never starts is caught too. This needs working mail
-  (`manage.py send_test_email`).
+  (`manage.py send_test_email`); the mail was seen to arrive from production on 2026-12-28.
 - Admin > **Backup runs** lists every run with sizes and errors.
 - A failed run keeps its pod: `kubectl -n openprism logs -l app.kubernetes.io/name=backup --prefix`.
 

@@ -437,7 +437,7 @@ The app is serving (`/api/health` through Caddy reports the deployed version; si
 checked on the cluster, in rough order of risk:
 
 - **Needs a signed-in session or Caddy's host** (#115): live editing typed in two browsers, a real 150 MB upload that is
-  stored, the arXiv import progress stream arriving unbuffered, and that `?token=` never reaches Caddy's access log. For the
+  stored, and that `?token=` never reaches Caddy's access log. For the
   log, two requests carrying the sentinels `sentinel-token-check-1` (websocket) and `sentinel-token-check-2` (upload) were
   sent on 2026-11-11 23:40 UTC: on the Caddy host, `grep -c sentinel-token-check <access log>` must print 0. See
   `deploy/caddy/README.md`.
@@ -445,11 +445,10 @@ checked on the cluster, in rough order of risk:
   tries `\write18`, absolute-path reads and reading the worker's `/proc/*/environ` has not been run against the live pod.
   The same cases run in `jobs/tests.py` (`HostileDocumentTests`, `ScrubbedEnvironmentTests`) under `worker-tex`; run them
   with `docker compose run --rm worker-tex python manage.py test jobs --noinput`.
-- **Nothing scrapes the metrics yet** (#126), so no alert reaches anyone: switch on `monitoring.stack` (`deploy/monitoring/README.md`).
-- **Backups** (#127) are on the same server as the data until there is a bucket on another host, and the mail about an overdue
-  backup has not been seen to arrive.
+- **Backups** are on the same server as the data until there is a bucket on another host (#308): losing that server loses both.
 - **No NetworkPolicies** are installed: `worker-compile` has no network isolation (see the security model above).
 - **The app uses the object store's root S3 key** unless `OPENPRISM_S3_ACCESS_KEY` / `_SECRET_KEY` exist (see the
   bootstrap section); to change it, delete `openprism-app-creds`, add the secrets, re-run the bootstrap workflow and redeploy.
-- **Registration is by invitation** (`registration.mode`, default `invite`) and no SMTP credentials are set, so account mail, and so invitation links, may not be delivered: set up mail and make a superadmin before relying on it.
+- **Registration is by invitation** (`registration.mode`, default `invite`), so it depends on mail. The app's mail is delivered (a
+  warning mail arrived on 2026-12-28); an invitation link has not been followed on the cluster.
 - A rolling update while a compile or transfer is running (the grace periods are set, the behaviour is not tested).
