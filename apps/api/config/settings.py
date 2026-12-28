@@ -44,6 +44,7 @@ if not (DEBUG or TESTING):
     if _bad:   # a deployment with placeholder or weak secrets must not start (#117)
         raise ImproperlyConfigured('Unfit secrets: ' + '; '.join(_bad))
 ZOTERO_API_BASE = env('ZOTERO_API_BASE', 'https://api.zotero.org').rstrip('/')
+GITHUB_API_BASE = env('GITHUB_API_BASE', 'https://api.github.com').rstrip('/')  # tests: common.fakegithub
 if env_bool('DJANGO_BEHIND_TLS_PROXY', False):
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')  # the ingress terminates TLS
 

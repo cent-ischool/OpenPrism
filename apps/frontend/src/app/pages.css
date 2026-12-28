@@ -259,6 +259,8 @@
 .account-methods dt { color: var(--text-2); }
 .account-methods dd { margin: 0; }
 .account-sub { margin: var(--sp-2) 0 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.account-steps { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); color: var(--text-2); }
+.account-steps a { color: var(--accent); }
 
 /* Viewing as someone else / previewing a role: a bar above whatever page is shown, which gets the remaining height */
 .mode-frame { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
