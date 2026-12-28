@@ -52,9 +52,12 @@ test('the editor, its figures and live collaboration (also for a guest) put only
   const guestUrls = recordUrls(guest);
   await guest.goto(`/collab?token=${encodeURIComponent(invite.token)}`);
   await guest.waitForSelector('.cm-editor');
-  await guest.locator('.cm-content').click();
-  await guest.keyboard.press('End');
-  await guest.keyboard.type(' From the guest.');
+  await expect(async () => { // the editor ignores keys while the file loads
+    await guest.locator('.cm-content').click();
+    await guest.keyboard.press('End');
+    await guest.keyboard.type(' From the guest.');
+    await expect(guest.locator('.cm-content')).toContainText('From the guest.', { timeout: 1000 });
+  }).toPass({ timeout: 20_000 });
   await expect(page.locator('.cm-content')).toContainText('From the guest.', { timeout: 15_000 });
 
   for (const urls of [ownerUrls, guestUrls]) {
@@ -68,7 +71,7 @@ test('the editor, its figures and live collaboration (also for a guest) put only
 
 test('a tab left open renews its URL token before it expires, and images it shows then use the new one', async ({ page }) => {
   const session = await newAccount('urltok-renew');
-  const id = await newProject(session, 'Paper', { 'main.tex': doc });
+  const id = await newProject(session, 'Paper', { 'main.tex': doc.replace('Hello.', 'Hello. \\includegraphics{a.png}') }); // an included figure stays in the preview
   const form = new FormData();
   form.append('files', new Blob([PNG], { type: 'image/png' }), 'a.png');
   await fetch(`${base()}/api/projects/${id}/upload`, { method: 'POST', headers: { authorization: `Bearer ${session.access}` }, body: form });
@@ -77,10 +80,13 @@ test('a tab left open renews its URL token before it expires, and images it show
   page.on('request', (r) => { if (r.url().endsWith('/api/url-token')) mints.push(r.url()); });
   await signIn(page, session);
   await page.goto(`/editor/${id}`);
-  await page.waitForSelector('.cm-editor');
+  await expect(page.locator('.cm-content')).toContainText('Hello.');
   const first = page.waitForResponse((r) => r.url().includes('/blob?') && r.url().includes('a.png'));
   await page.getByText('a.png').first().click();
   const firstToken = new URL((await first).url()).searchParams.get('token');
+
+  const shown = page.locator('img[src*="/blob?"]');
+  await expect(shown).toBeVisible();
 
   // Two tokens signed in the same second are equal, so wait for the server's clock, which in the devcontainer can step
   // back by up to 2.5 s, to be well past the first one (#286).
@@ -91,6 +97,9 @@ test('a tab left open renews its URL token before it expires, and images it show
     });
     return signedAt((await res.json() as { token: string }).token) - signedAt(firstToken!);
   }, { timeout: 30_000, intervals: [1000] }).toBeGreaterThan(4);
+  // The image on screen is fetched again as soon as the token is renewed, so listen for that before it happens.
+  const again = page.waitForResponse((r) => r.url().includes('/blob?') && r.url().includes('a.png')
+    && new URL(r.url()).searchParams.get('token') !== firstToken);
   const renewed = page.waitForResponse((r) => r.url().endsWith('/api/url-token') && r.request().method() === 'POST');
   await page.clock.fastForward('52:00'); // tokens live an hour; the client renews 10 minutes before expiry
   const newToken = ((await (await renewed).json()) as { token: string }).token;
@@ -100,9 +109,8 @@ test('a tab left open renews its URL token before it expires, and images it show
   await page.waitForTimeout(500);
   expect(mints.length).toBe(minted); // renewed once, not over and over (the client's clock is 52 minutes ahead now)
 
-  const again = page.waitForResponse((r) => r.url().includes('/blob?') && r.url().includes('a.png') && !r.url().includes(firstToken!));
-  await page.getByText('a.png').first().click();
   const image = await again;
   expect(new URL(image.url()).searchParams.get('token')).toBe(newToken);
   expect(image.status()).toBe(200);
+  await expect(shown).toBeVisible();
 });
