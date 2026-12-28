@@ -20,6 +20,7 @@ import {
   uploadTemplate
 } from '../api/client';
 import type { ProjectMeta, TemplateMeta, TemplateCategory } from '../api/client';
+import GitHubImportModal from './GitHubImportModal';
 import TransferPanel from './TransferPanel';
 import WorkspaceAiBlock from './WorkspaceAiBlock';
 import WorkspaceAiProfiles from './WorkspaceAiProfiles';
@@ -588,6 +589,7 @@ export default function ProjectPage() {
   const [creating, setCreating] = useState(false);
   const [renameState, setRenameState] = useState<{ id: string; value: string; error?: string } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [githubOpen, setGithubOpen] = useState(false);
   const [arxivInput, setArxivInput] = useState('');
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ phase: string; percent: number } | null>(null);
@@ -1098,7 +1100,7 @@ export default function ProjectPage() {
             </div>
           }
         >
-          {t('Start from a template, a blank article, or import a .zip or arXiv paper.')}
+          {t('Start from a template, a blank article, or import a .zip, a GitHub folder or an arXiv paper.')}
         </EmptyState>
       );
     }
@@ -1552,6 +1554,14 @@ export default function ProjectPage() {
           </div>
           <hr className="home-divider" />
           <div className="op-field">
+            <span className="op-field-label">{t('From a GitHub repository')}</span>
+            <div className="home-inline">
+              <Button icon="git-branch" disabled={importing} onClick={() => { setImportOpen(false); setGithubOpen(true); }}>{t('Choose a repository…')}</Button>
+            </div>
+            <span className="op-field-help">{t('The project stays linked, so you can pull and push changes later.')}</span>
+          </div>
+          <hr className="home-divider" />
+          <div className="op-field">
             <label className="op-field-label" htmlFor="arxiv-input">{t('arXiv 链接导入')}</label>
             <input
               id="arxiv-input"
@@ -1583,6 +1593,18 @@ export default function ProjectPage() {
             </div>
           )}
         </Modal>
+      )}
+
+      {githubOpen && (
+        <GitHubImportModal
+          workspace={activeWs}
+          onClose={() => setGithubOpen(false)}
+          onCreated={(id) => {
+            setGithubOpen(false);
+            void loadProjects();
+            navigate(`/editor/${id}`);
+          }}
+        />
       )}
 
       {/* ── Transfer ── */}

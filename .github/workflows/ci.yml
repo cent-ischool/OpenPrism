@@ -270,13 +270,14 @@ jobs:
       - run: docker compose run --rm worker-tex python manage.py test jobs transfer --noinput
       - name: Load the built-in templates (template and transfer specs use them)
         run: docker compose exec -T api python manage.py load_builtin_templates
+      - run: docker compose --profile e2e up -d --no-build fake-github
       - uses: actions/setup-node@v4
         with: {node-version: 20, cache: npm}
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # The production web image (Caddy) on :8080 rather than the Vite dev server: what users get, and no file polling.
       - run: npm run e2e -- --reporter=line,html
-        env: {E2E_BASE_URL: 'http://localhost:8080', CI: '1'}
+        env: {E2E_BASE_URL: 'http://localhost:8080', CI: '1', E2E_GITHUB: '1'}
       - if: failure()
         run: docker compose logs --no-color > compose.log
       - if: failure()

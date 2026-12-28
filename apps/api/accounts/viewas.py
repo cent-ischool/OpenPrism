@@ -48,7 +48,7 @@ READABLE = {
     'api/templates',
     'api/projects', 'api/projects/<uuid:pk>/tree', 'api/projects/<uuid:pk>/file', 'api/projects/<uuid:pk>/files',
     'api/projects/<uuid:pk>/blob', 'api/projects/<uuid:pk>/export', 'api/projects/<uuid:pk>/ai',
-    'api/projects/<uuid:pk>/comments',
+    'api/projects/<uuid:pk>/comments', 'api/projects/<uuid:pk>/github',   # which repository, never whose token
     'api/projects/<uuid:pk>/collab/status', 'api/projects/<uuid:pk>/collab/invites',
     'api/projects/<uuid:pk>/versions', 'api/projects/<uuid:pk>/versions/diff',
     'api/projects/<uuid:pk>/versions/<uuid:version_id>', 'api/projects/<uuid:pk>/versions/<uuid:version_id>/pdf',

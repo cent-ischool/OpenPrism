@@ -144,7 +144,7 @@ class RestoreTests(VersionApiBase):
 
         def spy(*args, **kwargs):
             applied = real(*args, **kwargs)
-            staged.extend(applied.staged_keys)
+            staged.extend(applied.keys.values())
             return applied
 
         with mock.patch('versions.views.pfiles.apply_changes', side_effect=spy), \
