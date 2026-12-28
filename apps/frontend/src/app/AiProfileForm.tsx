@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AiProfileName, AiProfileStatus } from '../api/client';
 import { Button, FieldError } from '@design';
+import AiUsageLine from './AiUsageLine';
 
 export interface ProfilePayload { endpoint?: string; model?: string; apiKey?: string; dailyLimit?: number | null }
 export type CheckPayload = ProfilePayload & { profile: AiProfileName };
@@ -152,11 +153,7 @@ export default function AiProfileForm({ profile, saved, testId, idPrefix, title,
         <label className="op-field-label" htmlFor={id('limit')}>{t('Daily limit')}</label>
         <input id={id('limit')} className="op-input" inputMode="numeric" autoComplete="off" placeholder={t('No limit')} value={limit} onChange={(e) => setLimit(e.target.value)} />
         <span className="op-field-help">{t('AI requests per day (UTC) paid by this setting. Reaching it stops the requests; no other key is used instead. Empty: no limit.')}</span>
-        {configured && saved.usage && (
-          <span className="op-field-help" data-testid={`${testId}-usage`}>
-            {t('{{today}} requests today, {{month}} in the last 30 days', { today: saved.usage.today, month: saved.usage.last30Days })}
-          </span>
-        )}
+        {configured && saved.usage && <AiUsageLine usage={saved.usage} testId={`${testId}-usage`} />}
       </div>
       {!mineru && (
         <div className="home-block-actions">

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { getWorkspaceLlm, listWorkspaceLlmModels, removeWorkspaceLlm, saveWorkspaceLlm, testWorkspaceLlm, workspaceCredentialEvents } from '../api/client';
 import type { WorkspaceLlmStatus } from '../api/client';
 import { Button, FieldError, roleAllows, useWorkspace } from '@design';
+import AiUsageLine from './AiUsageLine';
 import CredentialHistory from './CredentialHistory';
 
 interface Props {
@@ -168,11 +169,7 @@ export default function WorkspaceAiBlock({ workspaceId, onStatus, onConfirm }: P
         <label className="op-field-label" htmlFor="ws-ai-limit">{t('Daily limit')}</label>
         <input id="ws-ai-limit" className="op-input" inputMode="numeric" autoComplete="off" placeholder={t('No limit')} value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value)} />
         <span className="op-field-help">{t('AI requests per day (UTC) through this provider, for the whole workspace. Empty: no limit.')}</span>
-        {configured && status.usage && (
-          <span className="op-field-help" data-testid="ws-ai-usage">
-            {t('{{today}} requests today, {{month}} in the last 30 days', { today: status.usage.today, month: status.usage.last30Days })}
-          </span>
-        )}
+        {configured && status.usage && <AiUsageLine usage={status.usage} testId="ws-ai-usage" />}
         <FieldError message={error} />
       </div>
       <div className="home-block-actions">

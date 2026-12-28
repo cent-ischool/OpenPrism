@@ -2,11 +2,12 @@
 from datetime import timedelta
 from unittest import mock
 
+from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
 
 from collab import tokens
-from common.testing import FakeLLM
+from common.testing import FakeLLM, tool_call
 from integrations import llmconfig
 from integrations.models import LlmUsage, AiProfile
 from jobs.models import Job
@@ -180,7 +181,8 @@ class WorkspaceLimitTests(LimitBase):
                                 workspace=self.project.workspace, source='workspace', count=5)
         LlmUsage.objects.create(day=timezone.now().date() - timedelta(days=40), user=self.user,
                                 workspace=self.project.workspace, source='workspace', count=99)
-        self.assertEqual(self.c.get(self.url).data['usage'], {'today': 2, 'last30Days': 7})
+        self.assertEqual(self.c.get(self.url).data['usage'], {'today': 2, 'last30Days': 7,
+                         'tokens': {'today': {'input': 0, 'output': 0}, 'last30Days': {'input': 0, 'output': 0}}})  # none reported
         self.assertEqual(Job.objects.get(params__keySource='workspace', pk=Job.objects.first().pk).params['keySource'], 'workspace')
 
     def test_validation_and_who_sees_it(self):
@@ -198,6 +200,62 @@ class WorkspaceLimitTests(LimitBase):
         self.assertNotIn('dailyLimit', body)
         self.assertNotIn('usage', body)
         self.assertEqual(client_for(editor).put(self.url, {'dailyLimit': 3}, format='json').status_code, 403)
+
+
+class TokenTests(LimitBase):
+    """The tokens providers report are added to the row the request was counted in (#144)."""
+    def provider(self, *replies):
+        fake = FakeLLM(replies)
+        self.addCleanup(fake.close)
+        llmconfig.save(self.project.workspace, self.user, fake.url, 'm', WS_KEY)
+        return fake
+
+    def tokens(self):
+        return list(LlmUsage.objects.values_list('source', 'count', 'input_tokens', 'output_tokens'))
+
+    def test_tokens_add_up_next_to_the_requests_and_admins_see_them(self):
+        self.provider({'content': 'a', 'usage': {'prompt_tokens': 100, 'completion_tokens': 20, 'total_tokens': 120}},
+                      {'content': 'b'},                                                    # this provider said nothing
+                      {'content': 'c', 'usage': {'input_tokens': 7, 'output_tokens': 3}})  # the other common names
+        for _ in range(3):
+            self.assertTrue(self.llm().data['ok'])
+        self.assertEqual(self.tokens(), [('workspace', 3, 107, 23)])
+        LlmUsage.objects.create(day=timezone.now().date() - timedelta(days=10), user=self.user, count=1, input_tokens=1000,
+                                output_tokens=5, workspace=self.project.workspace, source='workspace')
+        want = {'today': {'input': 107, 'output': 23}, 'last30Days': {'input': 1107, 'output': 28}}
+        ws = self.project.workspace_id
+        self.assertEqual(self.c.get(f'/api/workspaces/{ws}/llm').data['usage']['tokens'], want)
+        self.assertEqual(self.c.get(f'/api/workspaces/{ws}/ai').data['profiles']['llm']['usage']['tokens'], want)
+
+    def test_every_call_of_a_job_counts_also_when_the_job_fails_later(self):
+        used = {'prompt_tokens': 10, 'completion_tokens': 1}
+        self.provider({**tool_call('list_files', {}), 'usage': used}, {**tool_call('list_files', {}), 'usage': used}, (500, 'down'))
+        res = self.c.post('/api/agent/run', {'projectId': self.pid, 'mode': 'tools', 'prompt': 'x'}, format='json')
+        self.assertFalse(res.data['ok'])
+        self.assertEqual(self.tokens(), [('workspace', 1, 20, 2)])
+
+    def test_nonsense_counts_do_not_break_the_answer(self):
+        for bad in ('many', [], {}, {'prompt_tokens': 'x', 'completion_tokens': -5}, {'prompt_tokens': None},
+                    {'prompt_tokens': True}, {'prompt_tokens': 1.5}):
+            self.provider({'content': 'ok', 'usage': bad})
+            self.assertTrue(self.llm().data['ok'], bad)
+        self.assertEqual(self.tokens()[0][2:], (0, 0))
+        self.provider({'content': 'ok', 'usage': {'prompt_tokens': 10 ** 30}})
+        self.assertTrue(self.llm().data['ok'])
+        self.assertEqual(self.tokens()[0][2:], (10 ** 9, 0))  # held to what the column can take
+
+    def test_a_failure_to_record_does_not_lose_the_answer(self):
+        self.provider({'content': 'ok', 'usage': {'prompt_tokens': 1}})
+        with mock.patch('ai.usage.F', side_effect=DatabaseError('gone')), self.assertLogs('ai.usage', 'ERROR'):
+            self.assertEqual(self.llm().data['content'], 'ok')
+
+    def test_a_job_from_the_previous_release_runs_uncounted(self):
+        fake = self.provider({'content': 'ok', 'usage': {'prompt_tokens': 1}})
+        job = Job.objects.create(type=Job.LLM, user=self.user, project=self.project,
+                                 params={'messages': [], 'llmConfig': {'endpoint': fake.url, 'model': 'm'}})
+        ai_tasks.run_ai_job.run(str(job.id), {'apiKey': WS_KEY})
+        job.refresh_from_db()
+        self.assertEqual((job.status, self.tokens()), (Job.SUCCESS, []))
 
 
 class UsagePruneTests(LimitBase):

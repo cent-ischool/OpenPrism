@@ -9,6 +9,7 @@ import logging
 
 from django.db import connection
 
+from ai import usage
 from common import metrics, secrets as job_secrets
 from jobs.models import Job
 from projects import storage
@@ -115,7 +116,8 @@ def _run_segment(job_id, segment):
     node = FIRST[mode] if run.s.get('entry', 'start') == 'start' else run.s['entry']
     try:
         while node:
-            updates = nodes.NODES[node](run)
+            with usage.metered(job):
+                updates = nodes.NODES[node](run)
             message = updates.pop('progressLog', None)
             run.s.update(updates)
             if message:
