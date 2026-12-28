@@ -1,4 +1,4 @@
-"""Bringing a folder of a GitHub repository into a project: a new one (#231), or one that is linked (#232)."""
+"""Bringing a folder of a GitHub repository into a project, a new one (#231) or a linked one (#232), and back (#234)."""
 import hashlib
 import mimetypes
 import os
@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
@@ -99,7 +100,7 @@ def import_project(job, progress):
     p, user = job.params, job.user
     if user is None:
         raise GitHubError('The account that started this import is gone.')
-    with gh.Remote(user, p['repo']) as remote, tempfile.TemporaryDirectory(prefix='openprism-github-') as tmp:
+    with gh.Remote(user, p['repo'], patient=True) as remote, tempfile.TemporaryDirectory(prefix='openprism-github-') as tmp:
         progress({'phase': 'list', 'percent': -1})
         info = remote.info()
         listing = remote.listing(remote.head(p['branch']), p['folder'])
@@ -324,7 +325,7 @@ def syncing(project):
 
 
 def hold(job, link):
-    """In the transaction that ends a sync: the job, the person's rights and the link are still what they were."""
+    """In a transaction: the job, the person's rights and the link are still what they were when the sync began."""
     live = Job.objects.select_for_update().filter(pk=job.pk, status=Job.RUNNING).first()
     if live is None:
         raise Superseded
@@ -347,16 +348,35 @@ def linked(job):
     return link
 
 
+def connect(link, user, **kw):
+    return gh.Remote(user, link.full_name, expected_id=link.github_id, **kw)
+
+
+def settle(link, remote, head):
+    """A push whose end we did not see (lost answer, dead worker): if its commit is on the branch it counts as synced."""
+    if not link.pending:
+        return
+    pending, fields = link.pending, ['pending']
+    if remote.contains(head, pending['commit']):
+        fields += ['last_commit', 'files', 'synced_at', 'synced_by']
+        link.last_commit, link.files, link.synced_at = pending['commit'], pending['files'], timezone.now()
+        link.synced_by = get_user_model().objects.filter(pk=pending['by']).first()
+    link.pending = None
+    link.save(update_fields=fields)
+
+
 def pull(job, progress):
     """Bring GitHub's changes into the project, all of them or none (job.params: {choices?}, see `compare`)."""
     link = linked(job)
     project, user = link.project, job.user
-    with syncing(project), gh.Remote(user, link.full_name, expected_id=link.github_id) as remote, \
+    with syncing(project), connect(link, user, patient=True) as remote, \
             tempfile.TemporaryDirectory(prefix='openprism-github-') as tmp:
         progress({'phase': 'list', 'percent': -1})
         remote.info()
         # A linked folder that is gone was probably renamed: say so, rather than delete every file here.
-        listing = remote.listing(remote.head(link.branch), link.folder, missing_ok=not link.files)
+        head = remote.head(link.branch)
+        settle(link, remote, head)
+        listing = remote.listing(head, link.folder, missing_ok=not link.files)
         listing.skip_known(link.skipped)
 
         seen = {}
@@ -415,3 +435,175 @@ def _finish_pull(job, link, remote, listing, local, plan):
         if created:
             retention.delete_versions(project, [version])
         raise
+
+
+# ---- push (#234) -----------------------------------------------------------------------------------------------------
+
+INLINE = 1024 * 1024        # a text up to this size travels in the tree request; the rest are requests of their own
+TREE_BYTES = 8 * 1024 * 1024   # and about this much goes into one tree request
+BEHIND = 'GitHub has commits that are not in this project yet. Pull first, then push.'
+
+
+def push(job, progress):
+    """Send what changed here as one commit on the linked branch (job.params: {message})."""
+    link = linked(job)
+    project, user = link.project, job.user
+    with syncing(project), connect(link, user, patient=True) as remote:
+        progress({'phase': 'list', 'percent': -1})
+        link.full_name = remote.info()['name']
+        head = remote.head(link.branch)
+        settle(link, remote, head)
+        if job.result.get('commit') and job.result['commit'] == link.last_commit:   # this job's own push, seen through now
+            return _record_push(job, link, job.result['commit'], link.files, job.result['changes'])
+        if head != link.last_commit:
+            raise GitHubError(BEHIND, 'behind')
+        listing = remote.listing(head, link.folder, missing_ok=True)
+        listing.skip_known(link.skipped)
+        save_live(project)
+        local = read_local(project, link.files, listing.files)
+        plan = compare(link.files, local, listing, {}, lambda sha: None)
+        if plan.conflicts or plan.writes or plan.removals:   # cannot be: the branch is where we left it
+            raise GitHubError(BEHIND, 'behind')
+        if not plan.unpushed:
+            with transaction.atomic():
+                return succeed(hold(job, link), {'pushed': False, 'upToDate': True, 'changes': []})
+        check_pushable(local, listing, plan)
+        entries = _changes(link, local, listing, plan)
+        tree = _build_tree(remote, link, listing, entries, plan, progress)
+        _check_tree(remote, link, listing, tree, plan)
+        progress({'phase': 'commit', 'percent': -1})
+        commit = remote.add_commit(tree, head, job.params['message'])
+        with transaction.atomic():
+            live = hold(job, link)
+            live.result = {**live.result, 'commit': commit, 'changes': plan.unpushed}
+            live.save(update_fields=['result', 'updated_at'])
+            link.pending = {'commit': commit, 'files': plan.entries, 'by': str(user.pk)}
+            link.save(update_fields=['pending'])
+        try:
+            remote.move_branch(link.branch, commit)
+        except GitHubError as exc:
+            if exc.code in ('unreachable', 'server', 'redirect'):   # it may have arrived: `pending` stays for the next sync
+                raise GitHubError('GitHub did not answer, so it is not certain that the push arrived. Try again: nothing is sent twice.',
+                                  'uncertain') from None
+            ProjectRepo.objects.filter(pk=link.pk).update(pending=None)
+            if exc.code in ('unprocessable', 'conflict'):
+                if remote.head(link.branch) != head:
+                    raise GitHubError(BEHIND, 'behind') from None
+                raise GitHubError(f'GitHub does not let you push to {link.branch}: the branch is protected. Link a branch you may push to.',
+                                  'protected') from None
+            raise
+        _record_push(job, link, commit, plan.entries, plan.unpushed)
+    github.touch(user)
+
+
+def check_pushable(local, listing, plan):
+    if len(local) > gh.MAX_FILES:
+        raise GitHubError(f'This project has {len(local)} files; at most {gh.MAX_FILES} can be synced.', 'too_many')
+    blocked = {s['path'] for s in listing.skipped}
+    paths = {*local, *blocked}
+    for c in plan.unpushed:
+        if c['change'] == 'deleted':
+            continue
+        path, f = c['path'], local[c['path']]
+        if f.row.size > gh.MAX_FILE_BYTES:
+            raise GitHubError(f'{path} is larger than 50 MB, too large to push to GitHub. Remove it or make it smaller.', 'too_large')
+        if '.git' in path.lower().split('/'):
+            raise GitHubError(f'{path} cannot be pushed: git does not allow a file or folder named .git.', 'bad_name')
+        clash = next((p for p in _parents(path) if p in paths), None)
+        if clash:
+            raise GitHubError(f'{path} cannot be pushed: on GitHub, {clash} is not a folder.', 'clash')
+
+
+def _changes(link, local, listing, plan):
+    """[(path, bytes loader or None, mode)] of the change, and the link's new entries (into plan.entries)."""
+    out = []
+    for c in plan.unpushed:
+        path, there = c['path'], listing.files.get(c['path'])
+        mode = there.mode if there else '100644'
+        if c['change'] == 'deleted':
+            plan.entries.pop(path, None)
+            out.append((path, None, mode))
+            continue
+        f, crlf = local[path], bool(link.files.get(path, {}).get('crlf'))
+        sent = _sent(f, crlf)
+        plan.entries[path] = synced_entry(gh.Entry(gh.blob_sha(sent), mode, len(sent)), sent if f.data is None else f.data,
+                                          crlf and f.data is not None, f.row.s3_key)
+        out.append((path, partial(_sent, f, crlf), mode))
+    return out
+
+
+def _sent(f, crlf):
+    if f.data is None:
+        return storage.get_bytes(f.row.s3_key)
+    return _plain(f).replace(b'\n', b'\r\n') if crlf else f.data
+
+
+def _build_tree(remote, link, listing, entries, plan, progress):
+    prefix = link.folder + '/' if link.folder else ''
+    tree, batch, size = listing.root_tree, [], 0
+    for n, (path, load, mode) in enumerate(entries, 1):
+        row = {'path': prefix + path, 'mode': mode, 'sha': None}
+        if load:
+            data = load()
+            text = pfiles.as_text(path, data) if len(data) <= INLINE else None
+            if text is None:
+                remote.add_blob(data)
+                row['sha'] = gh.blob_sha(data)
+            else:
+                del row['sha']
+                row['content'] = text
+                size += len(data)
+        batch.append(row)
+        if size >= TREE_BYTES or n == len(entries):
+            try:
+                tree, batch, size = remote.add_tree(tree, batch), [], 0
+            except GitHubError as exc:
+                if exc.code == 'not_found' and not plan.entries:   # GitHub's answer to a tree with nothing in it
+                    raise GitHubError('This push would delete every file of the repository, which GitHub does not accept.', 'empty') from None
+                raise
+            progress({'phase': 'upload', 'percent': round(n / len(entries) * 100), 'received': n, 'total': len(entries)})
+    return tree
+
+
+def _check_tree(remote, link, listing, tree, plan):
+    """Before anyone can see it: the new tree holds exactly what we mean to push."""
+    new = remote.folder_of(tree, link.folder, missing_ok=True)
+    skipped = {s['path'] for s in listing.skipped}
+    now = {p: (e.sha, e.mode) for p, e in new.files.items() if p not in skipped}
+    if now != {p: (e['sha'], e['mode']) for p, e in plan.entries.items() if p not in skipped}:
+        raise GitHubError('GitHub did not store the files as they were sent. Nothing was pushed. Try again.', 'damaged')
+
+
+def _record_push(job, link, commit, files, changes):
+    """The commit is on GitHub: write that down whatever else happened to the job or the person's role meanwhile."""
+    with transaction.atomic():
+        live = Job.objects.select_for_update().filter(pk=job.pk, status=Job.RUNNING).first()
+        ProjectRepo.objects.filter(pk=link.pk).update(last_commit=commit, files=files, pending=None, full_name=link.full_name,
+                                                      synced_at=timezone.now(), synced_by=job.user)
+        if live:
+            succeed(live, {'pushed': True, 'upToDate': False, 'commit': commit, 'changes': changes})
+
+
+def status(project, user):
+    """What a sync would find, for the panel: {changes, newCommits}. `changes` is None before the first sync, when there
+    is nothing to compare with. Reads one thing from GitHub: where the branch is."""
+    link = ProjectRepo.objects.select_related('project').filter(project=project).first()
+    if link is None:
+        raise GitHubError('This project is not linked to a repository.', 'not_linked')
+    with connect(link, user) as remote:
+        remote.info()
+        head = remote.head(link.branch)
+        if link.pending:
+            with syncing(project):
+                link.refresh_from_db()
+                settle(link, remote, head)
+    out = {'newCommits': head != link.last_commit, 'changes': None}
+    if link.last_commit:
+        save_live(project)
+        skipped = {s['path'] for s in link.skipped}
+        local = read_local(project, link.files, {})
+        out['changes'] = [
+            {'path': p, 'change': 'added' if p not in link.files else 'deleted' if p not in local else 'changed'}
+            for p in sorted({*local, *link.files} - skipped)
+            if p not in local or p not in link.files or local[p].sha != link.files[p]['local']]
+    return out

@@ -41,9 +41,11 @@ def touch(user):
     GitHubConnection.objects.filter(user=user).update(last_used_at=timezone.now())
 
 
-def request(token, method, path, params=None, body=None, retries=1, timeout=20, client=None, accept='application/vnd.github+json'):
+def request(token, method, path, params=None, body=None, retries=1, timeout=20, client=None, accept='application/vnd.github+json',
+            max_wait=MAX_WAIT):
     """One API call; returns the httpx response of a success. Waits out a short rate limit, and follows redirects only on
-    the API's own host, so the token is never sent anywhere else. `client`: an httpx.Client, to reuse its connections."""
+    the API's own host, so the token is never sent anywhere else. `client`: an httpx.Client, to reuse its connections.
+    `max_wait`: the longest rate limit to sit out, in seconds (a worker can wait longer than a web request)."""
     headers = {'Accept': accept, 'X-GitHub-Api-Version': '2022-11-28',
                'Authorization': f'Bearer {token}', 'User-Agent': 'openprism/1.0'}
     url, redirects, attempt = settings.GITHUB_API_BASE + path, 0, 0
@@ -64,7 +66,7 @@ def request(token, method, path, params=None, body=None, retries=1, timeout=20, 
             return res
         wait = _rate_limit_wait(res)
         if wait is not None:
-            if wait <= MAX_WAIT and attempt < retries:
+            if wait <= max_wait and attempt < retries:
                 attempt += 1
                 time.sleep(max(wait, 1))
                 continue

@@ -1,4 +1,5 @@
 """One repository on GitHub, read through the Git Data API: no git program, no clone (#231). Content is untrusted."""
+import base64
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -79,9 +80,11 @@ class Listing:
 
 
 class Remote:
-    """Use as a context manager. `expected_id`: refuse when the name now belongs to another repository."""
+    """Use as a context manager. `expected_id`: refuse when the name now belongs to another repository. `patient`: in a
+    worker, sit out GitHub's one-minute limits (it allows about 80 writes a minute)."""
 
-    def __init__(self, user, full_name, expected_id=None):
+    def __init__(self, user, full_name, expected_id=None, patient=False):
+        self.waits = {'retries': 4, 'max_wait': 65} if patient else {}
         self.token, self.name, self.expected_id = github.token_for(user), parse_name(full_name), expected_id
         self.client = httpx.Client()
         self._info = None
@@ -93,7 +96,7 @@ class Remote:
         self.client.close()
 
     def call(self, method, path, **kw):
-        return github.request(self.token, method, f'/repos/{self.name}{path}', client=self.client, **kw)
+        return github.request(self.token, method, f'/repos/{self.name}{path}', client=self.client, **self.waits, **kw)
 
     def info(self):
         if self._info is None:
@@ -148,7 +151,10 @@ class Remote:
     def listing(self, commit, folder, missing_ok=False):
         """The files of `folder` at `commit`, checked against our limits before anything is downloaded. `missing_ok`: a
         folder that is not there (any more) is an empty one."""
-        out = Listing(commit, self.root_tree(commit))
+        return self.folder_of(self.root_tree(commit), folder, missing_ok, commit)
+
+    def folder_of(self, root_tree, folder, missing_ok=False, commit=''):
+        out = Listing(commit, root_tree)
         sha = out.root_tree
         for part in folder.split('/') if folder else []:
             rows, _ = self._tree(sha)
@@ -191,6 +197,37 @@ class Remote:
         if blob_sha(data) != sha:
             raise GitHubError('A file arrived damaged from GitHub. Try again.', 'damaged')
         return data
+
+
+    # ---- writing (#234) ----
+
+    def add_blob(self, data):
+        body = {'content': base64.b64encode(data).decode(), 'encoding': 'base64'}
+        if _sha(github.json_of(self.call('POST', '/git/blobs', body=body, timeout=120)).get('sha')) != blob_sha(data):
+            raise GitHubError('A file arrived damaged at GitHub. Try again.', 'damaged')
+
+    def add_tree(self, base, entries):
+        """A tree like `base` with `entries` ({path, mode, sha | content}; sha None deletes) changed. Nothing else is."""
+        rows = [{'type': 'blob', **e} for e in entries]
+        return _sha(github.json_of(self.call('POST', '/git/trees', body={'base_tree': base, 'tree': rows}, timeout=60)).get('sha'))
+
+    def add_commit(self, tree, parent, message):
+        """The author and committer are the token's owner: GitHub fills them in."""
+        return _sha(github.json_of(self.call('POST', '/git/commits', body={'message': message, 'tree': tree, 'parents': [parent]})).get('sha'))
+
+    def move_branch(self, branch, commit):
+        """Fast forward only: GitHub refuses when the branch has a commit that `commit` does not include."""
+        self.call('PATCH', f'/git/refs/heads/{quote(branch, safe="/")}', body={'sha': commit, 'force': False})
+
+    def contains(self, head, commit):
+        if head == commit:
+            return True
+        try:
+            return github.json_of(self.call('GET', f'/compare/{commit}...{head}', params={'per_page': 1})).get('status') == 'ahead'
+        except GitHubError as exc:
+            if exc.code == 'not_found':   # never arrived, or was cleaned up
+                return False
+            raise
 
 
 def _sha(value):

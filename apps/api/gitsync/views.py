@@ -11,11 +11,12 @@ from jobs.tasks import ACTIVE
 from projects.access import get_project
 from projects.models import Membership
 
+from . import engine, tasks
 from . import remote as gh
-from . import tasks
 from .models import ProjectRepo
 
 PER_MINUTE = 60
+MAX_MESSAGE = 5000
 
 
 def _github(fn):
@@ -148,3 +149,25 @@ def pull(request, pk):
     deleted, merged, unpushed, skipped, versionId, versionNumber, commit}, or {pulled: false, conflicts} and nothing was
     written."""
     return _start(request, pk, tasks.pull, {})
+
+
+@api_view(['POST'])
+@_github
+def push(request, pk):
+    """Send the project's changes as one commit with this {message}. Poll GET /api/jobs/<jobId>; `result` is {ok, pushed,
+    upToDate, changes, commit}. Refused with code `behind` when GitHub has commits that were not pulled."""
+    message = str(_body(request).get('message') or '').strip()
+    if not message:
+        raise GitHubError('Write a short message that says what you changed.', 'no_message')
+    if len(message) > MAX_MESSAGE:
+        raise GitHubError(f'Keep the message under {MAX_MESSAGE} characters.', 'no_message')
+    return _start(request, pk, tasks.push, {'message': message})
+
+
+@api_view(['POST'])
+@_github
+def check(request, pk):
+    """What a pull or push would find now: {ok, newCommits, changes: [{path, change}] or null before the first sync}."""
+    project, _ = _access(request, pk)
+    get_project(request, pk, write=True)
+    return Response({'ok': True, **engine.status(project, request.user)})

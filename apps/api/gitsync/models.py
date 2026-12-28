@@ -21,4 +21,7 @@ class ProjectRepo(models.Model):
     # binary is recognised without reading it. It may be gone since, so a backup's check does not look at it.
     # `crlf`: the file has Windows line endings on GitHub and plain ones here, so the two hashes differ (engine.local_form).
     files = models.JSONField(default=dict)
+    # {commit, files, by}: a commit we made, written down before the branch was asked to move to it. If the answer got
+    # lost, the next sync finds out whether it arrived (engine.settle).
+    pending = models.JSONField(null=True, blank=True)
     skipped = models.JSONField(default=list)   # [{path, reason, sha?}]: on GitHub, but not something a project can hold

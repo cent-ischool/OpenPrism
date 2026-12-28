@@ -195,13 +195,13 @@ class FakeGitHub:
         if method == 'POST' and kind == 'trees':
             files = repo.flat(body['base_tree']) if body.get('base_tree') else {}
             for e in body['tree']:
-                if e['sha'] is None:
+                if 'content' not in e and e['sha'] is None:
                     if files.pop(e['path'], None) is None:
                         return 422, {'message': 'GitRPC::BadObjectState'}
             for e in body['tree']:
-                if e['sha'] is not None:
-                    files[e['path']] = (e['mode'], e['sha'])
-            return 201, {'sha': repo.add_tree(files)}
+                if 'content' in e or e['sha'] is not None:
+                    files[e['path']] = (e['mode'], repo.add_blob(e['content'].encode()) if 'content' in e else e['sha'])
+            return (201, {'sha': repo.add_tree(files)}) if files else missing   # GitHub refuses an empty tree like this
         if method == 'POST' and kind == 'commits':
             return 201, {'sha': repo.add_commit(body['tree'], body['parents'], body['message'], user['login'])}
         if method == 'PATCH' and kind == 'refs':
