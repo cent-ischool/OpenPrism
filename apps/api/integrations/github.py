@@ -41,15 +41,15 @@ def touch(user):
     GitHubConnection.objects.filter(user=user).update(last_used_at=timezone.now())
 
 
-def request(token, method, path, params=None, body=None, retries=1, timeout=20):
+def request(token, method, path, params=None, body=None, retries=1, timeout=20, client=None, accept='application/vnd.github+json'):
     """One API call; returns the httpx response of a success. Waits out a short rate limit, and follows redirects only on
-    the API's own host, so the token is never sent anywhere else."""
-    headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+    the API's own host, so the token is never sent anywhere else. `client`: an httpx.Client, to reuse its connections."""
+    headers = {'Accept': accept, 'X-GitHub-Api-Version': '2022-11-28',
                'Authorization': f'Bearer {token}', 'User-Agent': 'openprism/1.0'}
     url, redirects, attempt = settings.GITHUB_API_BASE + path, 0, 0
     while True:
         try:
-            res = httpx.request(method, url, params=params, json=body, headers=headers, timeout=timeout)
+            res = (client or httpx).request(method, url, params=params, json=body, headers=headers, timeout=timeout)
         except httpx.HTTPError:
             raise GitHubError('Could not reach GitHub. Try again in a moment.', 'unreachable') from None
         if res.status_code in (301, 302, 307, 308):

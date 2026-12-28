@@ -105,6 +105,7 @@ INSTALLED_APPS = [
     'collab',
     'integrations',
     'versions',
+    'gitsync',
     'comments',
     'backups',
     'common',
@@ -295,6 +296,7 @@ CELERY_TASK_ROUTES = {
     'integrations.tasks.*': {'queue': 'import'},
     'backups.tasks.*': {'queue': 'import'},
     'comments.tasks.*': {'queue': 'import'},
+    'gitsync.tasks.*': {'queue': 'import'},
 }
 CELERY_BEAT_SCHEDULE = {
     'reap-stale-jobs': {'task': 'jobs.tasks.reap_stale_jobs', 'schedule': 60.0},

@@ -147,14 +147,21 @@ def register_binary(project, path, key, size, content_type):
     return obj
 
 
+def as_text(path, data):
+    """The text a file of these bytes is stored as, or None for a binary: by extension, and only what a text column can
+    give back byte for byte (UTF-8, no NUL)."""
+    if not is_text_file(path) or b'\0' in data:
+        return None
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+
+
 def write_file(project, path, data, content_type=None):
     """Store bytes as text when the extension is a text type, otherwise as a binary object."""
-    if is_text_file(path):
-        try:
-            return write_text(project, path, data.decode('utf-8'))
-        except UnicodeDecodeError:
-            pass
-    return write_binary(project, path, data, content_type)
+    text = as_text(path, data)
+    return write_binary(project, path, data, content_type) if text is None else write_text(project, path, text)
 
 
 def read_text(project, path):
@@ -245,6 +252,25 @@ def copy_project_files(src_project, dst_project):
             project=dst_project, path=row.path, kind=row.kind, content=row.content,
             s3_key=key, size=row.size, content_type=row.content_type))
     ProjectFile.objects.bulk_create(new_rows)
+
+
+def fill_new_project(project, sources, staged):
+    """Give a project that has no files yet those in `sources` ({path: file on disk}). Call it in the transaction that
+    creates the project; if that fails, delete the keys collected in `staged`. Returns {path: row}."""
+    rows = {}
+    for path, source in sources.items():
+        with open(source, 'rb') as f:
+            data = f.read()
+        text = as_text(path, data)
+        row = rows[path] = ProjectFile(project=project, path=safe_path(path), kind=ProjectFile.TEXT, content=text or '', size=len(data),
+                                       content_type='text/plain')
+        if text is None:
+            row.kind, row.s3_key = ProjectFile.BINARY, f'projects/{project.id}/{uuid.uuid4().hex}'
+            row.content_type = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+            staged.append(row.s3_key)
+            storage.put_bytes(row.s3_key, data, row.content_type)
+    ProjectFile.objects.bulk_create(rows.values(), batch_size=200)
+    return rows
 
 
 def storage_prefixes(project):
