@@ -68,11 +68,12 @@ class UrlTokenTests(ApiBase):
         self.assertEqual(APIClient().get(f'/api/jobs/{other_job.id}/pdf?token={good}').status_code, 404)
 
     def test_expiry(self):
-        with override_settings(URL_TOKEN_SECONDS=1):
+        with override_settings(URL_TOKEN_SECONDS=3600):
             token = self.mint().data['token']
-            self.assertEqual(self.blob(token), 200)
-            time.sleep(3.5)  # margin: the dev clock can step back about a second
-            self.assertEqual(self.blob(token), 401)
+            for later, status in ((0, 200), (3500, 200), (3700, 401)):  # the clock moves, not the test: no race on a slow runner
+                clock = mock.Mock(wraps=time, time=lambda: time.time() + later)
+                with mock.patch('django.core.signing.time', clock):
+                    self.assertEqual(self.blob(token), status, later)
 
     def test_removal_and_tampering(self):
         member = make_user('m@example.com')

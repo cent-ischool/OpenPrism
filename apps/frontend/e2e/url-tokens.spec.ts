@@ -19,6 +19,10 @@ function recordUrls(page: Page) {
 }
 const leaks = (urls: string[]) => urls.filter((u) => /[?&]token=(eyJ|op2\.)/.test(u) || /eyJ[\w-]+\.eyJ/.test(u) || /op2\.[\w-]{20,}/.test(u));
 
+/** When the server signed this URL token, in its own seconds (the token is payload:timestamp:signature, in base 62). */
+const signedAt = (token: string) => [...token.split(':').at(-2)!].reduce(
+  (n, c) => n * 62 + '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'.indexOf(c), 0);
+
 test('the editor, its figures and live collaboration (also for a guest) put only scoped URL tokens in URLs', async ({ page, browser }) => {
   const session = await newAccount('urltok');
   const id = await newProject(session, 'Paper', { 'main.tex': doc });
@@ -78,8 +82,15 @@ test('a tab left open renews its URL token before it expires, and images it show
   await page.getByText('a.png').first().click();
   const firstToken = new URL((await first).url()).searchParams.get('token');
 
-  // Real time too: the server signs tokens with a one-second timestamp, and the devcontainer clock can step back ~1 s.
-  await page.waitForTimeout(3000);
+  // Two tokens signed in the same second are equal, so wait for the server's clock, which in the devcontainer can step
+  // back by up to 2.5 s, to be well past the first one (#286).
+  await expect.poll(async () => {
+    const res = await fetch(`${base()}/api/url-token`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${session.access}` },
+      body: JSON.stringify({ scope: 'project', projectId: id })
+    });
+    return signedAt((await res.json() as { token: string }).token) - signedAt(firstToken!);
+  }, { timeout: 30_000, intervals: [1000] }).toBeGreaterThan(4);
   const renewed = page.waitForResponse((r) => r.url().endsWith('/api/url-token') && r.request().method() === 'POST');
   await page.clock.fastForward('52:00'); // tokens live an hour; the client renews 10 minutes before expiry
   const newToken = ((await (await renewed).json()) as { token: string }).token;
