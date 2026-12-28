@@ -3,6 +3,8 @@ import uuid
 from django.conf import settings
 from django.db import models
 
+from projects import storage
+
 
 class ProjectVersion(models.Model):
     """What the project looked like when it was compiled: a manifest of its files plus the PDF it produced (none for a
@@ -49,3 +51,11 @@ class VersionBlob(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['project', 'sha256'], name='blob_per_project_hash')]
+
+    # `kind` says where the content is kept, not what the file is: a text and a binary file with the same bytes share one
+    # row (#319). What a version's file is, its manifest says.
+    def as_bytes(self):
+        return self.text.encode('utf-8') if self.kind == self.TEXT else storage.get_bytes(self.s3_key)
+
+    def as_text(self):
+        return self.text if self.kind == self.TEXT else self.as_bytes().decode('utf-8')

@@ -316,7 +316,7 @@ def apply_changes(project, writes, removals, expected=None):
     """Make a set of file changes all at once (version restore). Either every change lands or none does.
 
     `writes`: dicts {path, kind 'text'|'binary'|'dir', text, source_key, size, content_type}; a binary's bytes are
-    copied server-side from `source_key` (or read from the local file `source`) into a new random key. `expected`:
+    copied server-side from `source_key` (or are `data`, or in the local file `source`) into a new random key. `expected`:
     {path: state_of(row)} the changes were worked out from; if one is different now, FileChanged is raised and nothing
     is written. `removals`: exact paths of rows to delete. Removals run
     first, then folders, then files, so a path can turn from file to folder and back. Text writes reach open live rooms
@@ -328,7 +328,9 @@ def apply_changes(project, writes, removals, expected=None):
         for w in writes:
             if w['kind'] == 'binary':
                 staged[w['path']] = f'projects/{project.id}/{uuid.uuid4().hex}'
-                if 'source' in w:
+                if 'data' in w:
+                    storage.put_bytes(staged[w['path']], w['data'], w.get('content_type') or 'application/octet-stream')
+                elif 'source' in w:
                     with open(w['source'], 'rb') as f:
                         storage.put_bytes(staged[w['path']], f.read(), w.get('content_type') or 'application/octet-stream')
                 else:
