@@ -1166,5 +1166,7 @@
   "Enter your GitHub token.": "请输入你的 GitHub 令牌。",
   "Replace the token…": "更换令牌…",
   "Disconnected. OpenPrism no longer has the token. You can also delete it on GitHub, under Settings, Developer settings.": "已断开连接。OpenPrism 不再保存该令牌。你也可以在 GitHub 的 Settings、Developer settings 中将其删除。",
-  "the GitHub token": "GitHub 令牌"
+  "the GitHub token": "GitHub 令牌",
+  "Saved before a pull from GitHub": "从 GitHub 拉取前保存",
+  "This version was not compiled, so it has no PDF.": "此版本未经编译，因此没有 PDF。"
 }

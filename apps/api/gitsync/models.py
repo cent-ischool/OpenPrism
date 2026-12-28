@@ -16,9 +16,9 @@ class ProjectRepo(models.Model):
     last_commit = models.CharField(max_length=64, blank=True)
     synced_at = models.DateTimeField(null=True, blank=True)
     synced_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
-    # {path: {sha, mode, local, size, key, crlf?}}: GitHub's blob hash and file mode, and the hash (made the same way) and size of
+    # {path: {sha, mode, local, size, key, sha256, crlf?}}: GitHub's blob hash and file mode, and the hash (made the same way) and size of
     # our copy at the last sync. `key` is a binary's object then: the same key still holds the same bytes, so an untouched
     # binary is recognised without reading it. It may be gone since, so a backup's check does not look at it.
     # `crlf`: the file has Windows line endings on GitHub and plain ones here, so the two hashes differ (engine.local_form).
     files = models.JSONField(default=dict)
-    skipped = models.JSONField(default=list)   # [{path, reason}]: on GitHub, but not something a project can hold
+    skipped = models.JSONField(default=list)   # [{path, reason, sha?}]: on GitHub, but not something a project can hold

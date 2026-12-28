@@ -7,6 +7,7 @@ from accounts.viewas import viewing
 from common import ratelimit
 from integrations.github import GitHubError
 from jobs.models import Job
+from jobs.tasks import ACTIVE
 from projects.access import get_project
 from projects.models import Membership
 
@@ -122,3 +123,28 @@ def project_link(request, pk):
     if not created:
         raise GitHubError('This project is already linked. Unlink it first.', 'linked')
     return Response(link_json(link, can_link))
+
+
+def _start(request, pk, task, params):
+    """Queue a sync of a linked project for someone who may write to it and has a connection of their own."""
+    project, _ = _access(request, pk)
+    get_project(request, pk, write=True)
+    if not ProjectRepo.objects.filter(project=project).exists():
+        raise GitHubError('This project is not linked to a repository.', 'not_linked')
+    gh.github.token_for(request.user)
+    running = Job.objects.filter(project=project, type=Job.GITHUB, status__in=ACTIVE).first()
+    if running:
+        return Response({'ok': False, 'code': 'busy', 'jobId': str(running.id),
+                         'error': 'This project is being synced already. Wait for that to finish.'})
+    job = Job.objects.create(type=Job.GITHUB, user=request.user, project=project, params=params)
+    task.delay(str(job.id))
+    return Response({'ok': True, 'jobId': str(job.id), 'status': job.status})
+
+
+@api_view(['POST'])
+@_github
+def pull(request, pk):
+    """Bring GitHub's changes in. Poll GET /api/jobs/<jobId>; `result` is {ok, pulled: true, upToDate, added, updated,
+    deleted, merged, unpushed, skipped, versionId, versionNumber, commit}, or {pulled: false, conflicts} and nothing was
+    written."""
+    return _start(request, pk, tasks.pull, {})

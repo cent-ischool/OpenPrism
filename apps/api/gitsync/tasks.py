@@ -49,3 +49,8 @@ def _now():
 @shared_task(name='gitsync.tasks.import_project', ignore_result=True, **LIMITS)
 def import_project(job_id):
     _run(job_id, engine.import_project)
+
+
+@shared_task(name='gitsync.tasks.pull', ignore_result=True, **LIMITS)
+def pull(job_id):
+    _run(job_id, engine.pull)

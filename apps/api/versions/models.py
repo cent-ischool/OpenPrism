@@ -10,6 +10,7 @@ class ProjectVersion(models.Model):
 
     File contents are not stored here; the manifest points at `VersionBlob`s by hash."""
     SUCCESS, FAILED = 'success', 'failed'
+    SAVED = 'saved'   # not a compile: the files as they were before a pull from GitHub (no PDF, no log, no main file)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey('projects.Project', on_delete=models.CASCADE, related_name='versions')
@@ -17,13 +18,13 @@ class ProjectVersion(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')  # null: guest
     job = models.ForeignKey('jobs.Job', null=True, on_delete=models.SET_NULL, related_name='+')
-    main_file = models.CharField(max_length=1024)
-    engine = models.CharField(max_length=20)
+    main_file = models.CharField(max_length=1024, blank=True)
+    engine = models.CharField(max_length=20, blank=True)
     manifest = models.JSONField(default=list)  # [{path, kind: text|binary|dir, size, sha256}]
     manifest_hash = models.CharField(max_length=64)
     pdf_key = models.CharField(max_length=1200, blank=True, default='')
     pdf_size = models.BigIntegerField(default=0)
-    status = models.CharField(max_length=7, choices=[(SUCCESS, 'Success'), (FAILED, 'Failed')], default=SUCCESS, db_default=SUCCESS)
+    status = models.CharField(max_length=7, choices=[(SUCCESS, 'Success'), (FAILED, 'Failed'), (SAVED, 'Saved')], default=SUCCESS, db_default=SUCCESS)
     log_key = models.CharField(max_length=1200, blank=True, default='', db_default='')  # the compile log (text/plain); blank before v0.0.4.1
     log_size = models.BigIntegerField(default=0, db_default=0)
     name = models.CharField(max_length=100, blank=True, default='')  # a named version is pinned: retention keeps it forever

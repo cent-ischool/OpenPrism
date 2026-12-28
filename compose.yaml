@@ -211,6 +211,8 @@ services:
     pull_policy: never
     profiles: [e2e]
     command: python -m common.fakegithub 9098
+    ports:
+      - "127.0.0.1:9098:9098"   # browser tests push to it from "another computer"
     volumes:
       - ./apps/api:/app
 

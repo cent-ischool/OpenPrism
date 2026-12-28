@@ -1421,7 +1421,8 @@ export interface ProjectVersionMeta {
   /** Number of the version this one was restored from. */
   restoredFrom: number | null;
   /** A failed compile is kept as a version with no PDF, so users can see what broke it. */
-  status: 'success' | 'failed';
+  /** saved: the files before a pull from GitHub; no compile, so no PDF, log or main file */
+  status: 'success' | 'failed' | 'saved';
   /** Whether the compile log was kept (versions from before v0.0.4.1 have none). */
   hasLog: boolean;
 }

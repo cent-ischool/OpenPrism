@@ -68,8 +68,14 @@ class Listing:
     skipped: list = field(default_factory=list)
 
     def skip(self, path, reason):
-        self.files.pop(path, None)
-        self.skipped.append({'path': path, 'reason': reason})
+        entry = self.files.pop(path, None)
+        self.skipped.append({'path': path, 'reason': reason, **({'sha': entry.sha} if entry else {})})
+
+    def skip_known(self, skipped):
+        """LFS pointers are recognised by their content; one that was seen before need not be fetched again."""
+        for s in skipped:
+            if s.get('sha') and s['path'] in self.files and self.files[s['path']].sha == s['sha']:
+                self.skip(s['path'], s['reason'])
 
 
 class Remote:
