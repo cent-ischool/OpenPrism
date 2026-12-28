@@ -32,6 +32,8 @@ alerts mailed by the api itself (it cannot report that it is down).
        alert add OpenPrismTest severity=warning --annotation=summary="Only a test"
      ```
      It comes within a minute, and a second one says it is resolved about five minutes later.
+     If none comes, read `kubectl -n openprism logs deploy/monitoring -c alertmanager`. *certificate signed by unknown
+     authority* means the image is older than the relay's CA: use a newer `monitoring.stack.alertmanagerImage`.
 
   Prometheus and Alertmanager listen inside the pod only: `kubectl -n openprism port-forward deploy/monitoring 9090 9093`.
   An alert that stays is mailed again every 12 hours. History (15 days) goes when the pod is replaced.

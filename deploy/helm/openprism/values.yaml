@@ -163,7 +163,7 @@ monitoring:
     enabled: false
     retention: 15d              # in an emptyDir: a new pod starts empty
     prometheusImage: prom/prometheus:v3.1.0        # the version CI tests the rules with
-    alertmanagerImage: prom/alertmanager:v0.28.0
+    alertmanagerImage: prom/alertmanager:v0.35.1   # brings the list of CAs it trusts; the mail relay's must be in it
 
 # Scheduled backups of the database and the object store (#127). Runbook: deploy/backup/README.md. Off until there is an
 # S3-compatible bucket on ANOTHER host than Postgres and MinIO; its key pair is Secret openprism-backup.
