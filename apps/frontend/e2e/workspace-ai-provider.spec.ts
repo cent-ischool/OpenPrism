@@ -144,3 +144,25 @@ test('the account page has its own Key history', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test('the tokens a provider reported are shown under the requests, and nothing while there are none', async ({ page }) => {
+  const admin = await newAccount('wsai-tokens');
+  const ws = await newWorkspace(admin, 'Tokens');
+  await setWorkspaceLlm(admin, ws, { endpoint: 'https://api.openai.com/v1', model: 'gpt-lab', apiKey: 'sk-lab-key-1234' });
+  await signIn(page, admin);
+  await setActiveWorkspace(page, admin, ws);
+  await page.goto('/projects?section=settings');
+  const block = page.getByTestId('ws-ai');
+  await expect(block.getByTestId('ws-ai-usage')).toBeVisible();
+  await expect(block.getByTestId('ws-ai-usage-tokens')).toHaveCount(0);
+
+  await page.route(`**/api/workspaces/${ws}/llm`, async (route) => { // as after some use
+    const response = await route.fetch();
+    const body = await response.json() as { usage: object };
+    await route.fulfill({ response, json: { ...body, usage: { today: 2, last30Days: 40, tokens: {
+      today: { input: 1200, output: 300 }, last30Days: { input: 1234567, output: 8900 } } } } });
+  });
+  await page.reload();
+  await expect(block.getByTestId('ws-ai-usage-tokens')).toHaveText(
+    'Tokens reported by the provider: 1,200 in and 300 out today, 1,234,567 in and 8,900 out in the last 30 days');
+});

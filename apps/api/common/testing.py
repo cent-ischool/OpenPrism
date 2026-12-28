@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class FakeLLM:
     """A tiny OpenAI-compatible server. `replies` are popped per request; each request is recorded.
-    A reply is a message, (status, text) for an error, or a function given the request handler."""
+    A reply is a message (with a 'usage' key: also the answer's token counts), (status, text) for an error, or a function given the request handler."""
 
     def __init__(self, replies, models=None):
         # `models`: list of ids served at GET .../models, or a (status, text) tuple for an error; None = 404 (no list).
@@ -41,7 +41,8 @@ class FakeLLM:
                     self.end_headers()
                     self.wfile.write(reply[1].encode())
                     return
-                payload = json.dumps({'choices': [{'message': reply}]}).encode()
+                message = {k: v for k, v in reply.items() if k != 'usage'}
+                payload = json.dumps({'choices': [{'message': message}], **({'usage': reply['usage']} if 'usage' in reply else {})}).encode()
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()

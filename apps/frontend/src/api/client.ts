@@ -1229,6 +1229,10 @@ export function zoteroAdd(projectId: string, payload: { library: string; keys: s
 
 // ---- Workspace LLM provider ----------------------------------------------------------------------------------------
 
+export interface TokenCount { input: number; output: number }
+/** AI requests paid by one setting, and the tokens the provider reported for them. `today` is the UTC day. */
+export interface AiUsage { today: number; last30Days: number; tokens?: { today: TokenCount; last30Days: TokenCount } }
+
 export interface WorkspaceLlmStatus {
   ok: boolean;
   error?: string;
@@ -1242,7 +1246,7 @@ export interface WorkspaceLlmStatus {
   lastFour?: string;
   /** owners and admins: AI requests per UTC day through this provider (null = no limit), and how many were made */
   dailyLimit?: number | null;
-  usage?: { today: number; last30Days: number };
+  usage?: AiUsage;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -1266,7 +1270,7 @@ export interface AiProfileStatus {
   lastFour?: string;
   dailyLimit?: number | null;
   /** AI requests paid by this setting: today (UTC) and in the last 30 days. Owners and admins only. */
-  usage?: { today: number; last30Days: number };
+  usage?: AiUsage;
 }
 export interface WorkspaceAiStatus {
   ok: boolean;
@@ -1297,7 +1301,7 @@ export interface ProjectAiProfileStatus {
   endpoint?: string;
   lastFour?: string;
   dailyLimit?: number | null;
-  usage?: { today: number; last30Days: number };
+  usage?: AiUsage;
 }
 export interface ProjectAiStatus {
   ok: boolean;

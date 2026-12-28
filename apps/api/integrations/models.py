@@ -30,8 +30,9 @@ class WorkspaceLlmConfig(models.Model):
 
 
 class LlmUsage(models.Model):
-    """AI jobs per UTC day, by who ran them, in which workspace, and whose key paid (`source`). Counts requests, not
-    tokens. Outlives the 24 h Job rows; pruned after LLM_USAGE_KEEP_DAYS. Written by ai.usage.charge()."""
+    """AI jobs per UTC day, by who ran them, in which workspace, and whose key paid (`source`): requests, and the
+    tokens the provider reported for them (0 when it reports none, and before v0.2.5). Outlives the 24 h Job rows; pruned after LLM_USAGE_KEEP_DAYS. Written by ai.usage: charge()
+    counts the request, metered() adds the tokens."""
     PROJECT, WORKSPACE, USER, BROWSER, SERVER = 'project', 'workspace', 'user', 'browser', 'server'   # USER: history only
     SOURCES = [(s, s) for s in (PROJECT, WORKSPACE, USER, BROWSER, SERVER)]
 
@@ -44,6 +45,8 @@ class LlmUsage(models.Model):
     profile = models.CharField(max_length=10, blank=True, default='', db_default='')
     source = models.CharField(max_length=10, choices=SOURCES)
     count = models.PositiveIntegerField(default=0, db_default=0)
+    input_tokens = models.PositiveBigIntegerField(default=0, db_default=0)
+    output_tokens = models.PositiveBigIntegerField(default=0, db_default=0)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['day', 'user', 'workspace', 'project', 'profile', 'source'],

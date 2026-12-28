@@ -10,6 +10,7 @@ from jobs.models import Job
 from jobs.tasks import ACTIVE, finish
 from projects import storage
 
+from . import usage
 from .agent import Cancelled
 from .handlers import HANDLERS
 
@@ -29,7 +30,8 @@ def run_ai_job(job_id, secrets=None):
     if not Job.objects.filter(pk=job.pk, status__in=ACTIVE).update(status=Job.RUNNING, updated_at=timezone.now()):
         return  # cancelled since we read it
     try:
-        body = HANDLERS[job.type](job, secrets or {})
+        with usage.metered(job):
+            body = HANDLERS[job.type](job, secrets or {})
     except Cancelled:
         job.refresh_from_db(fields=['result'])
         return cancel.end(job)  # usually the endpoint has done this already

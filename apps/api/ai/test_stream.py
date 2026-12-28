@@ -63,6 +63,23 @@ class StreamTests(SimpleTestCase):
         self.assertEqual(res['message']['content'], 'whole')
         self.assertNotIn('stream', fake.requests[1]['body'])
 
+    def test_token_counts_of_a_streamed_answer(self):
+        seen = []
+        with llm.metered(lambda *used: seen.append(used)):
+            _, fake = self.chat(stream_reply([{'content': 'a'}, {'choices': [], 'usage': {'prompt_tokens': 9, 'completion_tokens': 4}}]))
+            self.assertEqual(fake.requests[0]['body']['stream_options'], {'include_usage': True})
+            self.chat(stream_reply([  # a provider that repeats the running count: only the last holds
+                {'choices': [{'delta': {'content': 'a'}}], 'usage': {'prompt_tokens': 5, 'completion_tokens': 1}},
+                {'choices': [{'delta': {'content': 'b'}}], 'usage': {'prompt_tokens': 5, 'completion_tokens': 2}}]))
+            self.chat(stream_reply([{'content': 'a'}]))  # none at all
+        self.assertEqual(seen, [(9, 4), (5, 2)])
+
+    def test_a_provider_that_does_not_know_the_option_still_streams(self):
+        res, fake = self.chat((400, '{"error": "unknown field: stream_options"}'), stream_reply([{'content': 'streamed'}]))
+        self.assertEqual(res['message']['content'], 'streamed')
+        self.assertIs(fake.requests[1]['body']['stream'], True)
+        self.assertNotIn('stream_options', fake.requests[1]['body'])
+
     def test_document_text_in_unfinished_arguments(self):
         full = json.dumps({'path': 'a.tex', 'old_text': 'say "new_text": "no"', 'new_text': '\\section{É}\n"q"'})
         self.assertEqual(stream.written(full), '\\section{É}\n"q"')

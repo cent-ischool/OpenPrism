@@ -21,6 +21,7 @@ class Message:
 
     def __init__(self):
         self.content, self.calls, self.done = [], [], False
+        self.usage = None  # the token counts, if the provider sends them (some repeat them with every piece: the last holds)
         self._buffer = b''
 
     def feed(self, data):
@@ -50,6 +51,8 @@ class Message:
         if event.get('error'):
             error = event['error']
             raise StreamError(str(error.get('message') or error) if isinstance(error, dict) else str(error))
+        if event.get('usage'):
+            self.usage = event['usage']
         for choice in (event.get('choices') or [])[:1]:  # the last event may carry only the token counts
             delta = choice.get('delta') or {}
             if delta.get('content'):

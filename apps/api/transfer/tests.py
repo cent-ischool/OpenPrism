@@ -200,6 +200,13 @@ class TransferApiTests(ApiBase):
             self.assertNotIn('mineruToken', blob)
 
     # ---- legacy flow ----
+    def test_tokens_of_every_call_are_counted_once(self):
+        from integrations.models import LlmUsage
+        used = {'prompt_tokens': 50, 'completion_tokens': 5}
+        job_id, _ = self.start(self.fake({'content': json.dumps(PLAN), 'usage': used}, {'content': GOOD, 'usage': used}))
+        self.assertEqual(self.step(job_id)['status'], 'success')
+        self.assertEqual(list(LlmUsage.objects.values_list('source', 'count', 'input_tokens', 'output_tokens')), [('browser', 1, 100, 10)])
+
     def test_legacy_transfer_with_compile_fix(self):
         fake = self.fake('```json\n' + json.dumps(PLAN) + '\n```', '```latex\n\\documentclass{article}\\begin{document}\\badcmd\\end{document}\n```', GOOD)
         job_id, new_id = self.start(fake)

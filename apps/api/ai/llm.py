@@ -5,6 +5,8 @@ API keys are never stored: they are passed in per call (or read from the worker'
 import asyncio
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 from django.conf import settings
@@ -14,6 +16,37 @@ from .stream import Message, StreamError
 
 DEFAULT_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
 CANCEL_CHECK_SECONDS = 0.5  # also how often the text of a streamed answer is reported
+
+
+MAX_TOKENS_PER_CALL = 1_000_000_000  # the number comes from the provider: nonsense must not overflow the column
+_meter = ContextVar('llm_meter', default=None)
+
+
+@contextmanager
+def metered(add):
+    """Call `add(input_tokens, output_tokens)` after every model call in this context whose provider reports them."""
+    token = _meter.set(add)
+    try:
+        yield
+    finally:
+        _meter.reset(token)
+
+
+def _tokens(usage, *names):
+    for name in names:
+        n = usage.get(name)
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+            return min(n, MAX_TOKENS_PER_CALL)
+    return 0
+
+
+def _report(usage):
+    add = _meter.get()
+    if add is None or not isinstance(usage, dict):  # nobody counts, or the provider does not say
+        return
+    used = _tokens(usage, 'prompt_tokens', 'input_tokens'), _tokens(usage, 'completion_tokens', 'output_tokens')
+    if any(used):
+        add(*used)
 
 
 class Cancelled(Exception):
@@ -114,7 +147,10 @@ def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None, on
     answer = Message() if on_text else None
     try:
         if on_text:
-            res = asyncio.run(_watch(url, cancelled, answer, on_text, json={**body, 'stream': True}, **kwargs))
+            streamed = {**body, 'stream': True}
+            res = asyncio.run(_watch(url, cancelled, answer, on_text, json={**streamed, 'stream_options': {'include_usage': True}}, **kwargs))
+            if res.status_code in (400, 422) and re.search('stream_options|include_usage', res.text):  # only that is unknown
+                res = asyncio.run(_watch(url, cancelled, answer, on_text, json=streamed, **kwargs))
             if res.status_code in (400, 422) and 'stream' in res.text.lower():  # this model or provider cannot stream
                 res = asyncio.run(_watch(url, cancelled, json=body, **kwargs))
         elif cancelled:
@@ -126,6 +162,7 @@ def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None, on
     except StreamError as exc:
         return {'ok': False, 'error': str(exc)}
     if answer and res.status_code < 400 and _is_stream(res):
+        _report(answer.usage)
         return {'ok': True, 'message': answer.message()}
     if res.status_code >= 400:
         return {'ok': False, 'error': res.text or f'Request failed with {res.status_code}'}
@@ -133,6 +170,7 @@ def chat_raw(messages, cfg=None, tools=None, temperature=0.2, cancelled=None, on
         return {'ok': False, 'error': res.text or 'Non-JSON response from provider.'}
     try:
         data = res.json()
+        _report(data.get('usage') if isinstance(data, dict) else None)  # paid for, whatever the rest looks like
         message = data['choices'][0]['message']
     except (ValueError, KeyError, IndexError, TypeError):
         return {'ok': False, 'error': 'Response JSON parse failed.'}

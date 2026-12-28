@@ -932,6 +932,7 @@
   "No limit": "不限",
   "AI requests per day (UTC) through this provider, for the whole workspace. Empty: no limit.": "整个工作区每天（UTC）通过此服务商发出的 AI 请求数。留空：不限。",
   "{{today}} requests today, {{month}} in the last 30 days": "今天 {{today}} 次请求，最近 30 天 {{month}} 次",
+  "Tokens reported by the provider: {{inToday}} in and {{outToday}} out today, {{inMonth}} in and {{outMonth}} out in the last 30 days": "提供商报告的 token 数：今天输入 {{inToday}}、输出 {{outToday}}，最近 30 天输入 {{inMonth}}、输出 {{outMonth}}",
   "The daily limit must be a whole number, or empty for no limit.": "每日上限必须是整数，留空表示不限。",
   "Key history": "密钥记录",
   "No changes recorded yet.": "尚无记录。",
