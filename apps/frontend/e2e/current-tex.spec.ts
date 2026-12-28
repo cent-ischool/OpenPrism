@@ -28,14 +28,17 @@ async function open(page: Page) {
 
 const rail = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first();
 const tab = (page: Page, name: string) => page.locator('button', { hasText: new RegExp(`^\\s*${name}\\s*$`) }).first();
+/** Open a left panel. Its rail button toggles, so ask the button: an open panel can still be waiting for its content (#296). */
+async function showPanel(page: Page, name: string) {
+  if (await rail(page, name).getAttribute('aria-pressed') !== 'true') await rail(page, name).click();
+}
 async function openFile(page: Page, name: string) {
-  const label = page.locator('.tree-label', { hasText: name }).first();
-  if (!(await label.isVisible())) await rail(page, 'Files').click(); // the rail button toggles, so only when hidden
-  await label.click();
+  await showPanel(page, 'Files');
+  await page.locator('.tree-label', { hasText: name }).first().click();
   await expect(page.locator('.ed-breadcrumb, .cm-editor').first()).toBeVisible();
 }
 const outline = async (page: Page) => {
-  if (!(await page.locator('.outline-list, .ed-panel-note').first().isVisible().catch(() => false))) await rail(page, 'Outline').click();
+  await showPanel(page, 'Outline');
   return page.locator('.outline-title');
 };
 const pdfWord = (page: Page, w: string) => page.locator('.pdf-page .textLayer span', { hasText: w }).first();
