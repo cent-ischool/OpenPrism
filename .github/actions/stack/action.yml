@@ -17,6 +17,8 @@ runs:
         echo "AUTH_RATE_LIMIT=1000/min" >> .env
         echo "ADMIN_LOGIN_RATE_PER_15_MIN=1000" >> .env
         sed -i "s|^DJANGO_SECRET_KEY=.*|DJANGO_SECRET_KEY=$(openssl rand -hex 32)|; s|^CREDENTIAL_ENCRYPTION_KEY=.*|CREDENTIAL_ENCRYPTION_KEY=$key|" .env
+        # The browser tests talk to a stand-in for GitHub (compose service fake-github, started by the browser job).
+        echo "GITHUB_API_BASE=http://fake-github:9098" >> .env
         mkdir -p data
     - uses: docker/setup-buildx-action@v3
     - name: Build images (cached in the GitHub Actions cache, one scope per service)

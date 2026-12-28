@@ -1,4 +1,6 @@
 import asyncio
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 from asgiref.sync import sync_to_async
@@ -23,6 +25,12 @@ def state(project):
     for row in project.files.order_by('path'):
         out[row.path] = (row.kind, row.content if row.kind == ProjectFile.TEXT else storage.get_bytes(row.s3_key) if row.s3_key else '')
     return out
+
+
+def tex_entries(project):
+    """The project's files as a compile hands them to version history."""
+    with tempfile.TemporaryDirectory() as tmp:
+        return tex.materialise(project, Path(tmp))
 
 
 class RestoreTests(VersionApiBase):
@@ -65,6 +73,39 @@ class RestoreTests(VersionApiBase):
         self.assertNotEqual(created.pdf_key, v1.pdf_key)
         self.assertEqual(storage.get_bytes(created.pdf_key), b'%PDF-one')
         self.assertEqual(storage.get_bytes(v2.pdf_key), b'%PDF-two')
+
+    def test_a_text_and_a_binary_file_with_the_same_content_both_come_back(self):
+        """They share one stored content, whichever was saved first (#319)."""
+        same = 'x,y\n1,é\n'
+        texts, binaries = ('a.csv', 'z.csv'), ('a.dat', 'z.dat')
+        for first in ('text', 'binary'):
+            with self.subTest(first=first):
+                project = Project.objects.create(workspace=self.project.workspace, name=first)
+                self.addCleanup(files.delete_project_files, project)
+                if first == 'text':
+                    files.write_text(project, 'a.csv', same)
+                else:
+                    files.write_binary(project, 'a.dat', same.encode())
+                snapshot.record_saved(project, tex_entries(project))   # decides how the content is stored
+                for path in texts:
+                    files.write_text(project, path, same)
+                for path in binaries:
+                    files.write_binary(project, path, same.encode())
+                version, _ = snapshot.record_saved(project, tex_entries(project))
+                self.assertEqual(VersionBlob.objects.get(project=project).kind, first)
+                expected = state(project)
+                for path in (*texts, *binaries):
+                    files.delete(project, path)
+                self.assertEqual(self.restore(version, pid=project.id).status_code, 200)
+                self.assertEqual(state(project), expected)
+
+                for path in ('z.csv', 'z.dat'):
+                    seen = self.c.get(self.url(version.id, 'file', pid=project.id), {'path': path})
+                    self.assertEqual(seen.data['content'] if path == 'z.csv' else seen.content.decode(), same, path)
+                    files.delete(project, path)
+                    res = self.c.post(self.url(version.id, 'restore-file', pid=project.id), {'path': path}, format='json')
+                    self.assertTrue(res.data['ok'], res.data)
+                self.assertEqual(state(project), expected)
 
     def test_the_replaced_binaries_are_deleted_only_after_the_commit(self):
         v1 = self.build_v1()
@@ -144,7 +185,7 @@ class RestoreTests(VersionApiBase):
 
         def spy(*args, **kwargs):
             applied = real(*args, **kwargs)
-            staged.extend(applied.staged_keys)
+            staged.extend(applied.keys.values())
             return applied
 
         with mock.patch('versions.views.pfiles.apply_changes', side_effect=spy), \

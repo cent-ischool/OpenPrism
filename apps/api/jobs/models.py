@@ -6,7 +6,8 @@ from django.db import models
 
 class Job(models.Model):
     COMPILE, TRANSFER, IMPORT, PLOT, VISION, AGENT, LLM = 'compile', 'transfer', 'import', 'plot', 'vision', 'agent', 'llm'
-    TYPES = [(t, t) for t in (COMPILE, TRANSFER, IMPORT, PLOT, VISION, AGENT, LLM)]
+    GITHUB = 'github'   # a pull or push of a linked project (gitsync)
+    TYPES = [(t, t) for t in (COMPILE, TRANSFER, IMPORT, PLOT, VISION, AGENT, LLM, GITHUB)]
     QUEUED, RUNNING, WAITING_IMAGES, SUCCESS, FAILED = 'queued', 'running', 'waiting_images', 'success', 'failed'
     STATUSES = [(s, s) for s in (QUEUED, RUNNING, WAITING_IMAGES, SUCCESS, FAILED)]
 

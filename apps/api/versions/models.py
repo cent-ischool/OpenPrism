@@ -3,6 +3,8 @@ import uuid
 from django.conf import settings
 from django.db import models
 
+from projects import storage
+
 
 class ProjectVersion(models.Model):
     """What the project looked like when it was compiled: a manifest of its files plus the PDF it produced (none for a
@@ -10,6 +12,7 @@ class ProjectVersion(models.Model):
 
     File contents are not stored here; the manifest points at `VersionBlob`s by hash."""
     SUCCESS, FAILED = 'success', 'failed'
+    SAVED = 'saved'   # not a compile: the files as they were before a pull from GitHub (no PDF, no log, no main file)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey('projects.Project', on_delete=models.CASCADE, related_name='versions')
@@ -17,13 +20,13 @@ class ProjectVersion(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')  # null: guest
     job = models.ForeignKey('jobs.Job', null=True, on_delete=models.SET_NULL, related_name='+')
-    main_file = models.CharField(max_length=1024)
-    engine = models.CharField(max_length=20)
+    main_file = models.CharField(max_length=1024, blank=True)
+    engine = models.CharField(max_length=20, blank=True)
     manifest = models.JSONField(default=list)  # [{path, kind: text|binary|dir, size, sha256}]
     manifest_hash = models.CharField(max_length=64)
     pdf_key = models.CharField(max_length=1200, blank=True, default='')
     pdf_size = models.BigIntegerField(default=0)
-    status = models.CharField(max_length=7, choices=[(SUCCESS, 'Success'), (FAILED, 'Failed')], default=SUCCESS, db_default=SUCCESS)
+    status = models.CharField(max_length=7, choices=[(SUCCESS, 'Success'), (FAILED, 'Failed'), (SAVED, 'Saved')], default=SUCCESS, db_default=SUCCESS)
     log_key = models.CharField(max_length=1200, blank=True, default='', db_default='')  # the compile log (text/plain); blank before v0.0.4.1
     log_size = models.BigIntegerField(default=0, db_default=0)
     name = models.CharField(max_length=100, blank=True, default='')  # a named version is pinned: retention keeps it forever
@@ -48,3 +51,11 @@ class VersionBlob(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['project', 'sha256'], name='blob_per_project_hash')]
+
+    # `kind` says where the content is kept, not what the file is: a text and a binary file with the same bytes share one
+    # row (#319). What a version's file is, its manifest says.
+    def as_bytes(self):
+        return self.text.encode('utf-8') if self.kind == self.TEXT else storage.get_bytes(self.s3_key)
+
+    def as_text(self):
+        return self.text if self.kind == self.TEXT else self.as_bytes().decode('utf-8')

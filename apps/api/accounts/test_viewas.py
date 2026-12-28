@@ -265,6 +265,7 @@ class LimitTests(ViewAsCase):
             self.assertNotIn(secret, res.content.decode())
             self.assertFalse(res.json()['canManage'])
         self.assertEqual(client.get('/api/integrations/zotero').status_code, 403)
+        self.assertEqual(client.get('/api/integrations/github').status_code, 403)
 
 
 class RoleTests(ViewAsCase):

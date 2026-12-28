@@ -165,6 +165,13 @@ class PruneTests(VersionApiBase):
             self.assertEqual(prune_versions(), 0)
         self.assertEqual(self.project.versions.count(), 2)
 
+    def test_versions_saved_without_a_compile_are_counted_apart(self):
+        versions = self.make(6)
+        ProjectVersion.objects.filter(pk__in=[v.pk for v in versions[1:5]]).update(status=ProjectVersion.SAVED)
+        with override_settings(VERSION_KEEP_UNNAMED=2):
+            retention.prune_all()
+        self.assertEqual(sorted(self.project.versions.values_list('number', flat=True)), [1, 4, 5, 6])
+
     def test_the_latest_version_is_never_pruned(self):
         self.make(3)
         with override_settings(VERSION_KEEP_UNNAMED=0):

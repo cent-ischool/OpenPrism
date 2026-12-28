@@ -10,7 +10,7 @@ interface Props {
   onStatus: (msg: string) => void;
 }
 
-function formatBytes(n: number) {
+export function formatBytes(n: number) {
   if (n < 1024) return `${n} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let value = n / 1024;
