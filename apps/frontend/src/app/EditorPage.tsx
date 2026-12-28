@@ -1587,6 +1587,11 @@ export default function EditorPage() {
   const collabProviderRef = useRef<CollabProvider | null>(null);
   const collabDocRef = useRef<{ doc: Y.Doc; text: Y.Text; awareness: Awareness; undo: Y.UndoManager } | null>(null);
   const collabActiveRef = useRef(false);
+  // The live session of the open file. Until its first sync the editor is read-only and shows the text known so far: the
+  // shared document is still empty, and what is typed into it would land above everybody's text (#299).
+  const liveSessionRef = useRef<{ path: string; synced: boolean } | null>(null);
+  const joiningLive = () => liveSessionRef.current !== null && !liveSessionRef.current.synced;
+  const [showJoining, setShowJoining] = useState(false);
   const collabColorRef = useRef<string>(pickCollabColor(collabName));
   const collabCompartment = useMemo(() => new Compartment(), []);
   const readOnlyCompartment = useMemo(() => new Compartment(), []);
@@ -1603,7 +1608,7 @@ export default function EditorPage() {
     fileLoadWaitersRef.current = [];
     waiters.forEach((resolve) => resolve());
   };
-  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current;
+  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current || joiningLive();
   const applyEditorLock = () => {
     cmViewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   };
@@ -1697,13 +1702,13 @@ export default function EditorPage() {
       setStatus(t('协作暂不支持该文件类型。'));
       return;
     }
-    const currentDoc = view.state.doc.toString();
-    if (currentDoc.length > 0) {
-      suppressDirtyRef.current = true;
-      view.dispatch({ changes: { from: 0, to: currentDoc.length, insert: '' } });
-    }
-    setEditorValue('');
+    const session = { path: activePath, synced: false };
+    liveSessionRef.current = session;
+    applyEditorLock();
+    const known = filesRef.current[activePath]; // else openFile() shows it when it arrives
+    if (known !== undefined) setEditorDoc(known);
     setIsDirty(false);
+    const joiningTimer = window.setTimeout(() => setShowJoining(true), 400); // not worth a flicker when it is quick
 
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
@@ -1720,6 +1725,15 @@ export default function EditorPage() {
       doc: ydoc,
       awareness,
       onStatus: setCollabStatus,
+      onSynced: () => {
+        if (session.synced) return; // a reconnect: the editor is already bound, and edits made offline were merged
+        session.synced = true;
+        setEditorDoc(ytext.toString()); // before binding, so that this is not an edit of the shared text
+        view.dispatch({ effects: collabCompartment.reconfigure(liveEditing(ytext, awareness, undo)) });
+        applyEditorLock();
+        window.clearTimeout(joiningTimer);
+        setShowJoining(false);
+      },
       onError: (error) => setStatus(t('协作连接失败: {{error}}', { error })),
       onClosed: ({ reason, path, to }) => {
         // Someone (maybe this tab) renamed or deleted the file: follow it, or fall back to the main file.
@@ -1746,7 +1760,6 @@ export default function EditorPage() {
     collabProviderRef.current = provider;
     const undo = new Y.UndoManager(ytext);
     collabDocRef.current = { doc: ydoc, text: ytext, awareness, undo };
-    view.dispatch({ effects: collabCompartment.reconfigure(liveEditing(ytext, awareness, undo)) });
     collabActiveRef.current = true;
     provider.connect();
 
@@ -1774,6 +1787,10 @@ export default function EditorPage() {
       collabDocRef.current = null;
       ydoc.destroy();
       view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
+      liveSessionRef.current = null;
+      applyEditorLock();
+      window.clearTimeout(joiningTimer);
+      setShowJoining(false);
       setCollabPeers([]);
     };
   }, [activePath, collabCompartment, collabEnabled, collabName, collabServer, collabToken, projectId, t]);
@@ -2071,7 +2088,7 @@ export default function EditorPage() {
       }
       const cached = files[filePath] ?? '';
       const collabTextFile = collabEnabled && isTextPath(filePath);
-      setEditorValue(collabTextFile ? '' : cached);
+      if (switching || !collabTextFile) setEditorValue(cached); // the open live file's text is the shared one
       setIsDirty(false);
       if (!collabTextFile) {
         setEditorDoc(cached);
@@ -2098,11 +2115,12 @@ export default function EditorPage() {
     // Another file was clicked while this one loaded: keep the text for later, but do not show it under that name.
     if (activePathRef.current !== filePath) return data.content;
     const collabTextFile = collabEnabled && isTextPath(filePath);
-    setEditorValue(collabTextFile ? '' : data.content);
+    const live = liveSessionRef.current?.path === filePath ? liveSessionRef.current : null; // may have started meanwhile
     setIsDirty(false);
-    if (!collabTextFile) {
-      setEditorDoc(data.content);
-      forgetUndo();
+    if (!live?.synced) { // once in step, the shared text is newer than what was fetched
+      setEditorValue(data.content);
+      if (!collabTextFile || live) setEditorDoc(data.content);
+      if (!collabTextFile) forgetUndo();
     }
     return data.content;
   };
@@ -2331,7 +2349,7 @@ export default function EditorPage() {
 
   const writeFileCompat = useCallback(
     async (path: string, content: string) => {
-      if (collabActiveRef.current && collabDocRef.current && path === activePath) {
+      if (collabActiveRef.current && !joiningLive() && collabDocRef.current && path === activePath) {
         const { doc, text } = collabDocRef.current;
         doc.transact(() => {
           text.delete(0, text.length);
@@ -4048,7 +4066,7 @@ export default function EditorPage() {
     const view = cmViewRef.current;
     // The file in the editor changes there, for one reason: Undo. In a live session that edit goes through the shared
     // document, like the server does for every other file somebody has open.
-    if (view && item.filePath === activePathRef.current && !fileLoadingRef.current) {
+    if (view && item.filePath === activePathRef.current && !fileLoadingRef.current && !joiningLive()) {
       const current = view.state.doc.toString();
       const text = rebase(item, current);
       if (text === null) return null;
@@ -4986,6 +5004,7 @@ export default function EditorPage() {
             <span className="op-truncate ed-center-file">{activePath || t('未选择文件')}</span>
             {currentHeading && <span className="op-truncate ed-center-heading op-hide-sm">{currentHeading.title}</span>}
             <div className="op-fill" />
+            {showJoining && <Badge tone="info" icon="loader" spin>{t('Connecting to live editing…')}</Badge>}
             <SegmentedControl
               label={t('View mode')}
               value={viewMode}

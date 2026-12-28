@@ -1148,5 +1148,6 @@
   "Hold Ctrl, Cmd or Alt together with the key.": "请同时按住 Ctrl、Cmd 或 Alt。",
   "{{key}} already does something in the editor.": "{{key}} 在编辑器中已有其他用途。",
   "{{key}} belongs to the browser.": "{{key}} 由浏览器使用。",
-  "Use a letter, a digit or a function key.": "请使用字母、数字或功能键。"
+  "Use a letter, a digit or a function key.": "请使用字母、数字或功能键。",
+  "Connecting to live editing…": "正在连接实时协作…"
 }

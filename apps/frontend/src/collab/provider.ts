@@ -24,7 +24,11 @@ type ProviderOptions = {
   filePath: string;
   doc: Y.Doc;
   awareness: Awareness;
+  /** 'connected' means in step: the socket is open and the server has sent what this document lacked. */
   onStatus?: (status: CollabStatus) => void;
+  /** The server's text is in `doc` (called after every (re)connect). Before the first time `doc` is empty: text typed
+   * into it then would be merged in above everything else (#299). */
+  onSynced?: () => void;
   onError?: (error: string) => void;
   onClosed?: (info: CollabClosed) => void;
 };
@@ -42,6 +46,7 @@ export class CollabProvider {
   private generation = 0;
   private reconnectAttempts = 0;
   private onStatus?: (status: CollabStatus) => void;
+  private onSynced?: () => void;
   private onError?: (error: string) => void;
   private onClosed?: (info: CollabClosed) => void;
   private docUpdateHandler: ((update: Uint8Array, origin: unknown) => void) | null = null;
@@ -57,6 +62,7 @@ export class CollabProvider {
     this.doc = options.doc;
     this.awareness = options.awareness;
     this.onStatus = options.onStatus;
+    this.onSynced = options.onSynced;
     this.onError = options.onError;
     this.onClosed = options.onClosed;
   }
@@ -159,7 +165,6 @@ export class CollabProvider {
     let closedInfo: CollabClosed | null = null;
     ws.onopen = () => {
       this.reconnectAttempts = 0;
-      this.onStatus?.('connected');
       const syncEncoder = encoding.createEncoder();
       encoding.writeVarUint(syncEncoder, MESSAGE_SYNC);
       syncProtocol.writeSyncStep1(syncEncoder, this.doc);
@@ -207,9 +212,13 @@ export class CollabProvider {
     if (messageType === MESSAGE_SYNC) {
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MESSAGE_SYNC);
-      syncProtocol.readSyncMessage(decoder, encoder, this.doc, this);
+      const kind = syncProtocol.readSyncMessage(decoder, encoder, this.doc, this);
       if (encoding.length(encoder) > 1) {
         ws.send(encoding.toUint8Array(encoder));
+      }
+      if (kind === syncProtocol.messageYjsSyncStep2 && ws === this.ws) { // the answer to what we sent on opening
+        this.onSynced?.();
+        this.onStatus?.('connected');
       }
       return;
     }
