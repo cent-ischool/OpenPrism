@@ -103,8 +103,10 @@ jobs:
           fi
           grep -q 'argocd.argoproj.io/hook: Sync' /tmp/argo.yaml            # migrations are a Sync hook
           grep -q 'argocd.argoproj.io/hook: PostSync' /tmp/argo.yaml        # and the version check runs after
+          # The app's six Deployments, plus the monitoring pod when the Application switches it on (#126).
+          python3 -c "import yaml; names = {d['metadata']['name'] for d in yaml.safe_load_all(open('/tmp/argo.yaml')) if d and d['kind'] == 'Deployment'}; \
+            assert names - {'monitoring'} == {'api', 'web', 'beat', 'worker-ai', 'worker-compile', 'worker-transfer'}, names"
           # Every Deployment after migrations, and the backup CronJob when the Application switches it on.
-          [ "$(grep -c '^kind: Deployment$' /tmp/argo.yaml)" -eq 6 ]
           [ "$(grep -c 'argocd.argoproj.io/sync-wave: "1"' /tmp/argo.yaml)" -eq "$(grep -cE '^kind: (Deployment|CronJob)$' /tmp/argo.yaml)" ]
           grep -q "openprism/api:v$(tr -d '[:space:]' < apps/api/VERSION)$" /tmp/argo.yaml
           # The Argo manifests are well-formed and stay inside their projects.

@@ -48,6 +48,11 @@ spec:
               endpoint: http://storage.cent-su.org:9000
               bucket: openprism-backup
               region: us-east-1
+          # Our own Prometheus and Alertmanager, since the cluster has none (#126). Mails the address in Secret
+          # openprism-alerts (repository secret ALERT_EMAIL_TO): deploy/monitoring/README.md.
+          monitoring:
+            stack:
+              enabled: true
     - repoURL: https://github.com/cent-ischool/OpenPrism.git    # the SealedSecrets for this namespace
       targetRevision: main
       path: deploy/argocd/secrets
