@@ -80,8 +80,11 @@ class SyncCase(TestCase):
 
 class ImportTests(SyncCase):
     def test_the_folder_becomes_a_project_byte_for_byte(self):
+        """Except line endings: the live editor cannot work with Windows ones, so text gets plain ones here."""
         project = self.imported()
-        expected = {p.removeprefix('paper/'): d for p, d in self.repo.files().items() if p.startswith('paper/')}
+        raw = {p.removeprefix('paper/'): d for p, d in self.repo.files().items() if p.startswith('paper/')}
+        expected = {**raw, 'main.tex': raw['main.tex'].replace(b'\r\n', b'\n')}
+        self.assertNotEqual(raw, expected)
         self.assertEqual(self.contents(project), expected)
         self.assertEqual({f.path: f.kind for f in project.files.all()}, {
             'main.tex': 'text', 'figs/fig1.png': 'binary', 'latin1.tex': 'binary', 'nul.txt': 'binary', 'refs.bib': 'text', 'build.sh': 'binary'})
@@ -92,14 +95,15 @@ class ImportTests(SyncCase):
         self.assertEqual(link.files['build.sh']['mode'], '100755')
         for path, data in expected.items():
             entry = link.files[path]
-            self.assertEqual((entry['sha'], entry['local'], entry['size']), (gh.blob_sha(data), gh.blob_sha(data), len(data)))
+            self.assertEqual((entry['sha'], entry['local'], entry['size']), (gh.blob_sha(raw[path]), gh.blob_sha(data), len(data)))
+            self.assertEqual(entry.get('crlf', False), path == 'main.tex')
             self.assertEqual(entry['key'], project.files.get(path=path).s3_key)
         asked = {r['path'].rsplit('/', 1)[1] for r in self.github.requests if '/git/blobs/' in r['path']}
-        self.assertEqual(asked, {gh.blob_sha(d) for d in expected.values()})     # nothing outside the folder was fetched
+        self.assertEqual(asked, {gh.blob_sha(d) for d in raw.values()})     # nothing outside the folder was fetched
         self.assertNotIn('SECRETPART', str(list(Job.objects.values('params', 'result', 'progress_log', 'error'))))
 
     def test_a_whole_repository_and_a_nested_folder(self):
-        self.assertEqual(self.contents(self.imported(folder='', name='All')), self.repo.files())
+        self.assertEqual(set(self.contents(self.imported(folder='', name='All'))), set(self.repo.files()))
         self.assertEqual(set(self.contents(self.imported(folder='/paper/figs/'))), {'fig1.png'})
 
     def test_what_a_project_cannot_hold_is_named_not_imported(self):

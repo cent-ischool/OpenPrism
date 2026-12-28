@@ -255,12 +255,11 @@ def copy_project_files(src_project, dst_project):
 
 
 def fill_new_project(project, sources, staged):
-    """Give a project that has no files yet those in `sources` ({path: file on disk}). Call it in the transaction that
+    """Give a project that has no files yet those in `sources` ({path: function returning its bytes}). Call it in the transaction that
     creates the project; if that fails, delete the keys collected in `staged`. Returns {path: row}."""
     rows = {}
     for path, source in sources.items():
-        with open(source, 'rb') as f:
-            data = f.read()
+        data = source()
         text = as_text(path, data)
         row = rows[path] = ProjectFile(project=project, path=safe_path(path), kind=ProjectFile.TEXT, content=text or '', size=len(data),
                                        content_type='text/plain')

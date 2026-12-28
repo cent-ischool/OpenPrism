@@ -3,6 +3,7 @@ import os
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 
 from django.db import transaction
 from django.utils import timezone
@@ -63,9 +64,23 @@ def fetch(remote, listing, directory, progress, only=None):
     return {p: os.path.join(directory, e.sha) for p, e in wanted.items() if e.sha not in lfs}
 
 
-def synced_entry(entry, row):
-    """What ProjectRepo.files keeps for a file whose copy here (`row`) equals the one on GitHub."""
-    return {'sha': entry.sha, 'mode': entry.mode, 'local': entry.sha, 'size': row.size, 'key': row.s3_key}
+def local_form(path, data):
+    """GitHub's bytes as a project keeps them, and whether that dropped Windows line endings. Text gets plain ones: the
+    editor shows CRLF as one character and the shared document counts two, so live edits would land in the wrong place."""
+    if pfiles.as_text(path, data) is None or b'\r\n' not in data:
+        return data, False
+    return data.replace(b'\r\n', b'\n'), True
+
+
+def read(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def synced_entry(entry, data, crlf, key=''):
+    """What ProjectRepo.files keeps for a file: GitHub's side, and the hash of our form of it (`data`)."""
+    out = {'sha': entry.sha, 'mode': entry.mode, 'local': gh.blob_sha(data), 'size': len(data), 'key': key}
+    return {**out, 'crlf': True} if crlf else out
 
 
 def import_project(job, progress):
@@ -92,11 +107,17 @@ def import_project(job, progress):
                 if not Membership.objects.filter(workspace_id=p['workspaceId'], user=user, role__in=Membership.WRITE_ROLES).exists():
                     raise GitHubError('You can no longer add projects to this workspace.')
                 project = Project.objects.create(workspace=Workspace.objects.get(pk=p['workspaceId']), created_by=user, name=p['name'])
-                rows = pfiles.fill_new_project(project, got, staged)
+                entries = {}
+
+                def source(path):
+                    data, crlf = local_form(path, read(got[path]))
+                    entries[path] = synced_entry(listing.files[path], data, crlf)
+                    return data
+                rows = pfiles.fill_new_project(project, {path: partial(source, path) for path in got}, staged)
                 ProjectRepo.objects.create(
                     project=project, github_id=info['id'], full_name=info['name'], branch=p['branch'], folder=p['folder'],
                     linked_by=user, last_commit=listing.commit, synced_at=timezone.now(), synced_by=user, skipped=listing.skipped,
-                    files={path: synced_entry(listing.files[path], row) for path, row in rows.items()})
+                    files={path: {**entry, 'key': rows[path].s3_key} for path, entry in entries.items()})
                 live.status, live.error = Job.SUCCESS, ''
                 live.result = {'body': {'ok': True, 'projectId': str(project.id), 'skipped': listing.skipped}}
                 live.save(update_fields=['status', 'error', 'result', 'updated_at'])
