@@ -21,7 +21,7 @@ openprism.cent-su.org {
 		lb_policy round_robin
 		lb_try_duration 5s
 
-		# Server-sent events (arXiv import progress) and websockets (/api/collab live editing) must not be buffered.
+		# Pass responses on as they come (project export); websockets (/api/collab live editing) pass through.
 		flush_interval -1
 
 		transport http {
@@ -48,7 +48,7 @@ openprism.cent-su.org {
 	# }
 	# respond @admin_outsiders 404
 
-	# Short-lived URL tokens travel in ?token= for images, PDFs, event streams and websockets: keep them out of the
+	# Short-lived URL tokens travel in ?token= for images, PDFs and websockets: keep them out of the
 	# access log. (Authorization and cookies are redacted by Caddy unless log_credentials is turned on.)
 	log {
 		format filter {

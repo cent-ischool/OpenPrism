@@ -8,7 +8,7 @@ import {
   createProject,
   copyProject,
   deleteProject,
-  importArxivSSE,
+  importArxiv,
   importZip,
   listProjects,
   listTemplates,
@@ -909,17 +909,17 @@ export default function ProjectPage() {
     setImporting(true);
     setImportProgress({ phase: 'download', percent: 0 });
     try {
-      const res = await importArxivSSE(
+      const res = await importArxiv(
         { arxivIdOrUrl: arxivInput.trim(), workspaceId: activeWs.id },
         (prog) => setImportProgress(prog)
       );
-      if (!res.ok || !res.project) {
+      if (!res.ok || !res.projectId) {
         throw new Error(res.error || t('导入失败'));
       }
       setArxivInput('');
       setImportOpen(false);
       await loadProjects();
-      navigate(`/editor/${res.project.id}`);
+      navigate(`/editor/${res.projectId}`);
     } catch (err) {
       setStatus(t('arXiv 导入失败: {{error}}', { error: String(err) }));
     } finally {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { newAccount, newProject, signIn } from './helpers';
 
-// Images, PDFs, the import stream and the collaboration websocket authenticate with ?token=. That must be a short-lived
+// Images, PDFs and the collaboration websocket authenticate with ?token=. That must be a short-lived
 // URL token (ut1.) for one project, never the account's access token (eyJ…) or an invite token (op2.).
 
 const base = () => process.env.E2E_BASE_URL || 'http://localhost:5173';
@@ -60,23 +60,6 @@ test('the editor, its figures and live collaboration (also for a guest) put only
   expect(ownerUrls.some((u) => u.includes('/api/collab?'))).toBe(true);
   expect(guestUrls.some((u) => u.includes('/api/collab?'))).toBe(true);
   await guestContext.close();
-});
-
-test('the arXiv import stream gets an import-scoped URL token', async ({ page }) => {
-  const session = await newAccount('urltok-import');
-  const urls = recordUrls(page);
-  await page.route('**/api/projects/import-arxiv-sse*', (route) => route.fulfill({
-    status: 200, headers: { 'content-type': 'text/event-stream' },
-    body: 'event: error\ndata: {"error": "stubbed"}\n\n'
-  }));
-  await signIn(page, session);
-  await page.goto('/projects');
-  const stream = page.waitForRequest((r) => r.url().includes('/api/projects/import-arxiv-sse'));
-  await page.getByRole('button', { name: /^(Import project|导入项目)$/ }).first().click();
-  await page.locator('#arxiv-input').fill('2101.00001');
-  await page.locator('#arxiv-input').press('Enter');
-  expect((await stream).url()).toContain('token=ut1.');
-  expect(leaks(urls)).toEqual([]);
 });
 
 test('a tab left open renews its URL token before it expires, and images it shows then use the new one', async ({ page }) => {

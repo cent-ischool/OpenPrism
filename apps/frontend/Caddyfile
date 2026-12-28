@@ -1,4 +1,4 @@
-# The web image's server: serves the built SPA and proxies /api (incl. websockets and SSE), /admin/ and /static/ to
+# The web image's server: serves the built SPA and proxies /api (incl. websockets), /admin/ and /static/ to
 # the Django api. Caddy replaced nginx here because every nginx release before 1.30.7 / 1.31.9 carries the
 # nginx2root memory-safety flaws (CVE-2026-123007 and four others); Caddy is written in Go.
 #
@@ -20,7 +20,7 @@
 :8080 {
 	root * /srv
 
-	# Access log without the query string: images, PDFs, event streams and websockets carry a credential in ?token=
+	# Access log without the query string: images, PDFs and websockets carry a credential in ?token=
 	# (a short-lived URL token scoped to one project, never the account's own token), which must not end up in logs.
 	# Headers are dropped as well, as nginx's log format had none.
 	log {
@@ -48,7 +48,7 @@
 	# nginx's add_header did; a plain name replaces the api's value.
 	handle /api/* {
 		reverse_proxy api:8000 {
-			flush_interval -1 # server-sent events (arXiv import) must stream; websockets (collaboration) pass through
+			flush_interval -1 # pass responses on as they come (project export); websockets (collaboration) pass through
 			header_down +Referrer-Policy "no-referrer"
 			header_down +X-Content-Type-Options "nosniff"
 		}

@@ -297,8 +297,6 @@ class AuthTests(CollabTestBase):
         other = await self.db(Project.objects.create, workspace=self.workspace, name='Other')
         for_other = await self.db(lambda: urltokens.mint(self.user, urltokens.PROJECT, other.id)[0])
         self.assertEqual(await self.closes_with(m, token=for_other, raw=True), 1008)      # minted for another project
-        for_import = await self.db(lambda: urltokens.mint(self.user, urltokens.IMPORT)[0])
-        self.assertEqual(await self.closes_with(m, token=for_import, raw=True), 1008)     # wrong scope
         with override_settings(URL_TOKEN_SECONDS=1):
             stale = await self.db(lambda: urltokens.mint(self.user, urltokens.PROJECT, self.pid)[0])
             await asyncio.sleep(3.5)  # margin: the dev clock can step back about a second
@@ -813,7 +811,7 @@ class RestTests(CollabTestBase):
         self.assertEqual(APIClient().get(f'/api/projects/{self.pid}/blob', {'path': 'a.png', 'token': token}).status_code, 200)
         other = Project.objects.create(workspace=self.workspace, name='Private')
         self.assertEqual(g.post('/api/url-token', {'scope': 'project', 'projectId': str(other.id)}, format='json').status_code, 404)
-        self.assertEqual(g.post('/api/url-token', {'scope': 'import'}, format='json').status_code, 403)
+        self.assertEqual(g.post('/api/projects/import-arxiv', {'arxivIdOrUrl': '2101.00001'}, format='json').status_code, 403)
         # the invite token itself is a full credential: never accepted in a URL
         self.assertEqual(APIClient().get(f'/api/projects/{self.pid}/blob', {'path': 'a.png', 'token': self.viewer_token}).status_code, 401)
         self.assertEqual(APIClient().get(f'/api/projects/{self.pid}/blob', {'path': 'a.png', 'token': 'op2.bad'}).status_code, 401)

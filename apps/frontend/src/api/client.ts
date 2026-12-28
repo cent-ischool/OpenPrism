@@ -612,41 +612,28 @@ export async function importZip(payload: { file: File; projectName?: string; wor
   return res.json() as Promise<{ ok: boolean; project?: ProjectMeta; error?: string }>;
 }
 
-export function importArxivSSE(
-  payload: { arxivIdOrUrl: string; projectName?: string; workspaceId?: string },
-  onProgress?: (data: { phase: string; percent: number; received?: number; total?: number }) => void
-): Promise<{ ok: boolean; project?: ProjectMeta; error?: string }> {
-  return new Promise((resolve, reject) => {
-    const params = new URLSearchParams({ arxivIdOrUrl: payload.arxivIdOrUrl });
-    if (payload.projectName) params.set('projectName', payload.projectName);
-    if (payload.workspaceId) params.set('workspaceId', payload.workspaceId);
-    ensureUrlToken('import').then((token) => {
-    params.set('token', token);
-    const es = new EventSource(`/api/projects/import-arxiv-sse?${params.toString()}`);
+export interface ImportProgress { phase: string; /** -1: not known */ percent: number; received?: number; total?: number }
 
-    es.addEventListener('progress', (e) => {
-      if (onProgress) {
-        try { onProgress(JSON.parse(e.data)); } catch {}
-      }
-    });
-    es.addEventListener('done', (e) => {
-      es.close();
-      try { resolve(JSON.parse(e.data)); } catch { resolve({ ok: true }); }
-    });
-    es.addEventListener('error', (e) => {
-      es.close();
-      const me = e as MessageEvent;
-      if (me.data) {
-        try {
-          const d = JSON.parse(me.data);
-          resolve({ ok: false, error: d.error || 'Unknown error' });
-          return;
-        } catch {}
-      }
-      reject(new Error('SSE connection failed'));
-    });
-    }, reject);
-  });
+/** The worker gives up after 16 minutes; the rest is time in the queue. */
+const IMPORT_POLL_TIMEOUT_MS = 20 * 60 * 1000;
+
+/** Import a paper's source as a new project: a worker does it, and this polls the job. */
+export async function importArxiv(
+  payload: { arxivIdOrUrl: string; projectName?: string; workspaceId?: string },
+  onProgress?: (data: ImportProgress) => void
+): Promise<{ ok: boolean; projectId?: string; error?: string }> {
+  type Answer = { ok: boolean; projectId?: string; error?: string };
+  const first = await request<Answer & { jobId?: string }>('/api/projects/import-arxiv', { method: 'POST', body: JSON.stringify(payload) });
+  if (!first.jobId) return first;
+  const started = Date.now();
+  while (Date.now() - started < IMPORT_POLL_TIMEOUT_MS) {
+    await sleep(Date.now() - started > AI_POLL_SLOW_AFTER_MS ? AI_POLL_SLOW_MS : AI_POLL_FAST_MS);
+    const job = await request<{ status: string; progress?: ImportProgress | null; error: string; result?: Answer | null }>(`/api/jobs/${first.jobId}`);
+    if (job.status === 'success' && job.result) return job.result;
+    if (job.status === 'success' || job.status === 'failed') return { ok: false, error: job.error || 'Import failed.' };
+    if (job.progress) onProgress?.(job.progress);
+  }
+  return { ok: false, error: 'Import timed out.' };
 }
 
 export async function visionToLatex(payload: {
