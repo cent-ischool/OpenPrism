@@ -38,8 +38,8 @@ export async function api(session: Session, path: string, body?: unknown, method
   }
 }
 
-export const projectApi = (session: Session, id: string, path: string, body?: unknown) => api(session, `/api/projects/${id}${path}`, body);
+export const projectApi = (session: Session, id: string, path: string, body?: unknown, method?: string) => api(session, `/api/projects/${id}${path}`, body, method);
 export const connectGitHub = (session: Session) => api(session, '/api/integrations/github', { token: TOKEN }, 'PUT');
-export async function importFromGitHub(session: Session, repo: string, folder: string) {
-  return (await api(session, '/api/projects/import-github', { repo, branch: 'main', folder })).projectId as string;
+export async function importFromGitHub(session: Session, repo: string, folder: string, workspaceId?: string) {
+  return (await api(session, '/api/projects/import-github', { repo, branch: 'main', folder, workspaceId })).projectId as string;
 }

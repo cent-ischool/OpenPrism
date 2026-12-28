@@ -47,6 +47,11 @@ export default function GitHubSection({ onChanged }: { onChanged: () => void }) 
     void run(() => githubConnect(token.trim()), close);
   };
 
+  // Links from the editor and the project list lead here.
+  useEffect(() => {
+    if (status && window.location.hash === '#account-github') document.getElementById('account-github')?.scrollIntoView();
+  }, [status !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const connected = Boolean(status?.connected);
   const expires = status?.expiresAt ? new Date(status.expiresAt) : null;
   const date = expires?.toLocaleDateString(i18n.language);

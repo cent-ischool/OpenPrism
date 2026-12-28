@@ -282,6 +282,7 @@ class InterruptedTests(PullCase):
             first = self.pull()
             second = self.pull()
         self.assertEqual((second['ok'], second['code'], second['jobId']), (False, 'busy', first['jobId']))
+        self.assertEqual(self.client.get(self.url).json()['runningJob'], first['jobId'])
         with mock.patch('gitsync.engine.try_lock') as lock:
             lock.return_value.__enter__.return_value = False
             tasks.pull(first['jobId'])

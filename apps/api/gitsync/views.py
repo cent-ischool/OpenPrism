@@ -88,13 +88,18 @@ def _iso(when):
     return when.isoformat().replace('+00:00', 'Z') if when else None
 
 
+def _running(project):
+    return Job.objects.filter(project=project, type=Job.GITHUB, status__in=ACTIVE).first()
+
+
 def link_json(link, can_link):
     if link is None:
         return {'ok': True, 'linked': False, 'canLink': can_link}
-    by = link.synced_by
+    by, running = link.synced_by, _running(link.project)
     return {'ok': True, 'linked': True, 'canLink': can_link, 'repo': link.full_name, 'branch': link.branch, 'folder': link.folder,
             'lastCommit': link.last_commit or None, 'syncedAt': _iso(link.synced_at),
-            'syncedBy': (by.name or by.email) if by else None, 'skipped': link.skipped}
+            'syncedBy': (by.name or by.email) if by else None, 'skipped': link.skipped,
+            'runningJob': str(running.id) if running else None}
 
 
 @api_view(['GET', 'PUT', 'DELETE'])
@@ -103,7 +108,7 @@ def project_link(request, pk):
     """The project's link. PUT {repo, branch, folder?} makes it (nothing is copied: the first pull or push compares both
     sides); DELETE removes it. No files change on either side."""
     project, can_link = _access(request, pk)
-    link = ProjectRepo.objects.select_related('synced_by').filter(project=project).first()
+    link = ProjectRepo.objects.select_related('synced_by', 'project').filter(project=project).first()
     if request.method == 'GET':
         return Response(link_json(link, can_link))
     if not can_link:
@@ -133,7 +138,7 @@ def _start(request, pk, task, params):
     if not ProjectRepo.objects.filter(project=project).exists():
         raise GitHubError('This project is not linked to a repository.', 'not_linked')
     gh.github.token_for(request.user)
-    running = Job.objects.filter(project=project, type=Job.GITHUB, status__in=ACTIVE).first()
+    running = _running(project)
     if running:
         return Response({'ok': False, 'code': 'busy', 'jobId': str(running.id),
                          'error': 'This project is being synced already. Wait for that to finish.'})

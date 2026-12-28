@@ -624,16 +624,20 @@ export async function importArxiv(
 ): Promise<{ ok: boolean; projectId?: string; error?: string }> {
   type Answer = { ok: boolean; projectId?: string; error?: string };
   const first = await request<Answer & { jobId?: string }>('/api/projects/import-arxiv', { method: 'POST', body: JSON.stringify(payload) });
-  if (!first.jobId) return first;
+  return first.jobId ? pollImport<Answer>(first.jobId, onProgress) : first;
+}
+
+/** Wait for a job that reports `progress`; its result, or {ok: false, error}. */
+async function pollImport<T extends { ok: boolean; error?: string }>(jobId: string, onProgress?: (data: ImportProgress) => void): Promise<T> {
   const started = Date.now();
   while (Date.now() - started < IMPORT_POLL_TIMEOUT_MS) {
     await sleep(Date.now() - started > AI_POLL_SLOW_AFTER_MS ? AI_POLL_SLOW_MS : AI_POLL_FAST_MS);
-    const job = await request<{ status: string; progress?: ImportProgress | null; error: string; result?: Answer | null }>(`/api/jobs/${first.jobId}`);
+    const job = await request<{ status: string; progress?: ImportProgress | null; error: string; result?: T | null }>(`/api/jobs/${jobId}`);
     if (job.status === 'success' && job.result) return job.result;
-    if (job.status === 'success' || job.status === 'failed') return { ok: false, error: job.error || 'Import failed.' };
+    if (job.status === 'success' || job.status === 'failed') return { ok: false, error: job.error || 'Import failed.' } as T;
     if (job.progress) onProgress?.(job.progress);
   }
-  return { ok: false, error: 'Import timed out.' };
+  return { ok: false, error: 'Import timed out.' } as T;
 }
 
 export async function visionToLatex(payload: {
@@ -1174,6 +1178,68 @@ export function githubConnect(token: string) {
 export function githubDisconnect() {
   return request<GitHubStatus>('/api/integrations/github', { method: 'DELETE' });
 }
+
+export interface GitHubRepository {
+  ok: boolean; error?: string; name?: string; private?: boolean; defaultBranch?: string; branch?: string; branches?: string[];
+  folders?: string[]; moreFolders?: boolean;
+}
+export interface GitHubSkipped { path: string; reason: 'lfs' | 'symlink' | 'submodule' | 'too_large' | 'name' }
+export interface GitHubLink {
+  ok: boolean; error?: string; linked?: boolean; canLink?: boolean; repo?: string; branch?: string; /** '' = all of it */ folder?: string;
+  /** null until the first sync */
+  lastCommit?: string | null; syncedAt?: string | null; syncedBy?: string | null; skipped?: GitHubSkipped[];
+  /** a sync that is running now, whoever started it */
+  runningJob?: string | null;
+}
+export interface GitHubChange { path: string; change: 'added' | 'changed' | 'deleted' }
+export interface GitHubCheck { ok: boolean; error?: string; newCommits?: boolean; /** null before the first sync */ changes?: GitHubChange[] | null }
+export interface GitHubConflict {
+  path: string; kind: 'text' | 'binary';
+  /** Names the content on each side; null: deleted there. */
+  mine: string | null; theirs: string | null; mineSize: number | null; theirsSize: number | null;
+}
+export interface GitHubSyncResult {
+  ok: boolean; error?: string; code?: string; jobId?: string; commit?: string; upToDate?: boolean;
+  pulled?: boolean; conflicts?: GitHubConflict[]; added?: string[]; updated?: string[]; deleted?: string[]; merged?: string[];
+  versionNumber?: number | null; pushed?: boolean;
+}
+
+export function githubRepositories() {
+  return request<{ ok: boolean; error?: string; repositories?: { name: string; private: boolean }[] }>('/api/integrations/github/repositories');
+}
+export function githubRepository(repo: string, branch = '') {
+  return request<GitHubRepository>(`/api/integrations/github/repository?${new URLSearchParams({ repo, ...(branch ? { branch } : {}) })}`);
+}
+export async function githubImport(
+  payload: { repo: string; branch: string; folder: string; name: string; workspaceId: string }, onProgress?: (data: ImportProgress) => void
+) {
+  type Answer = { ok: boolean; projectId?: string; skipped?: GitHubSkipped[]; error?: string };
+  const first = await request<Answer & { jobId?: string }>('/api/projects/import-github', { method: 'POST', body: JSON.stringify(payload) });
+  return first.jobId ? pollImport<Answer>(first.jobId, onProgress) : first;
+}
+const githubBase = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/github`;
+export function githubLink(projectId: string) {
+  return request<GitHubLink>(githubBase(projectId));
+}
+export function githubSetLink(projectId: string, choice: { repo: string; branch: string; folder: string }) {
+  return request<GitHubLink>(githubBase(projectId), { method: 'PUT', body: JSON.stringify(choice) });
+}
+export function githubUnlink(projectId: string) {
+  return request<GitHubLink>(githubBase(projectId), { method: 'DELETE' });
+}
+export function githubCheck(projectId: string) {
+  return request<GitHubCheck>(`${githubBase(projectId)}/check`, { method: 'POST' });
+}
+export const followGitHubJob = (jobId: string, onProgress?: (data: ImportProgress) => void) => pollImport<GitHubSyncResult>(jobId, onProgress);
+async function githubSync(projectId: string, what: 'pull' | 'push', body: Record<string, unknown>, onProgress?: (data: ImportProgress) => void) {
+  const first = await request<GitHubSyncResult>(`${githubBase(projectId)}/${what}`, { method: 'POST', body: JSON.stringify(body) });
+  return first.ok && first.jobId ? followGitHubJob(first.jobId, onProgress) : first; // not ok with a jobId: another sync is running
+}
+/** Bring GitHub's changes into the project; with `conflicts` in the answer nothing was written. */
+export const githubPull = (projectId: string, onProgress?: (data: ImportProgress) => void) => githubSync(projectId, 'pull', {}, onProgress);
+/** Send the project's changes to GitHub as one commit. */
+export const githubPush = (projectId: string, message: string, onProgress?: (data: ImportProgress) => void) =>
+  githubSync(projectId, 'push', { message }, onProgress);
 
 // ---- Zotero ---------------------------------------------------------------------------------------------------------
 
