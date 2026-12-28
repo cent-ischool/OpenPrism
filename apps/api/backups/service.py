@@ -175,7 +175,7 @@ def check(using='default'):
     """What is wrong with the data as it stands: files the database names that the bucket lacks or holds in another size,
     and stored credentials this CREDENTIAL_ENCRYPTION_KEY cannot open. Reads only."""
     from integrations import crypto
-    from integrations.models import AiProfile, ZoteroConnection
+    from integrations.models import AiProfile, GitHubConnection, ZoteroConnection
     from projects.models import ProjectFile
     from versions.models import ProjectVersion, VersionBlob
     present, problems = app_objects(), []
@@ -187,7 +187,7 @@ def check(using='default'):
                 problems.append(f"{model.__name__} {row['pk']}: {row[field]} is missing")
             elif size and obj['size'] != row[size]:
                 problems.append(f"{model.__name__} {row['pk']}: {row[field]} has {obj['size']} bytes, not {row[size]}")
-    for model in (AiProfile, ZoteroConnection):
+    for model in (AiProfile, GitHubConnection, ZoteroConnection):
         for pk, token in model.objects.using(using).values_list('pk', 'api_key_encrypted'):
             if token:
                 try:
