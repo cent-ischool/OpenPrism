@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { CSSProperties, Dispatch, MouseEvent, SetStateAction, RefObject, MutableRefObject, DragEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -1588,9 +1589,41 @@ export default function EditorPage() {
   const collabProviderRef = useRef<CollabProvider | null>(null);
   const collabDocRef = useRef<{ doc: Y.Doc; text: Y.Text; awareness: Awareness; undo: Y.UndoManager } | null>(null);
   const collabActiveRef = useRef(false);
+  // The live session of the open file. Until its first sync the editor is read-only and shows the text known so far: the
+  // shared document is still empty, and what is typed into it would land above everybody's text (#299).
+  const liveSessionRef = useRef<{ path: string; synced: boolean } | null>(null);
+  const joiningLive = () => liveSessionRef.current !== null && !liveSessionRef.current.synced;
+  const [showJoining, setShowJoining] = useState(false);
   const collabColorRef = useRef<string>(pickCollabColor(collabName));
   const collabCompartment = useMemo(() => new Compartment(), []);
   const readOnlyCompartment = useMemo(() => new Compartment(), []);
+  // Text typed but not on the server yet, by path (not of a live file: its edits go through the shared document). Kept per
+  // file, so leaving a file, or typing during a save, cannot make unsaved text count as saved (#304).
+  const unsavedRef = useRef(new Map<string, string>());
+  const savesRef = useRef<Promise<unknown>>(Promise.resolve()); // one at a time: an older text never lands after a newer one
+  const saveUnsaved = useCallback((path: string): Promise<void> => {
+    const save = savesRef.current.catch(() => undefined).then(async () => {
+      const text = unsavedRef.current.get(path);
+      if (text === undefined) return;
+      const res = await writeFile(projectId, path, text) as { ok: boolean; error?: string };
+      if (!res.ok) throw new Error(res.error || path);
+      if (unsavedRef.current.get(path) === text) unsavedRef.current.delete(path);
+      if (activePathRef.current === path) setIsDirty(unsavedRef.current.has(path));
+    });
+    savesRef.current = save;
+    return save;
+  }, [projectId]);
+  const saveAllUnsaved = async () => {
+    for (const path of [...unsavedRef.current.keys()]) await saveUnsaved(path);
+  };
+  /** After a rename (`to`) or a delete, of a file or a folder: its unsaved text must not bring the old path back. */
+  const moveUnsaved = (from: string, to: string | null) => {
+    for (const [path, text] of [...unsavedRef.current]) {
+      if (path !== from && !path.startsWith(`${from}/`)) continue;
+      unsavedRef.current.delete(path);
+      if (to !== null) unsavedRef.current.set(to + path.slice(from.length), text);
+    }
+  };
   const aiKeyCompartment = useMemo(() => new Compartment(), []);
   const aiKeymap = (key: string) => Prec.highest(keymap.of([{ key, run: () => openAiBarRef.current() }]));
   const canWriteRef = useRef(false); // read when the editor view is (re)created
@@ -1604,7 +1637,7 @@ export default function EditorPage() {
     fileLoadWaitersRef.current = [];
     waiters.forEach((resolve) => resolve());
   };
-  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current;
+  const editorLocked = () => viewing || !canWriteRef.current || fileLoadingRef.current || joiningLive();
   const applyEditorLock = () => {
     cmViewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(editorLocked() ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   };
@@ -1698,13 +1731,13 @@ export default function EditorPage() {
       setStatus(t('协作暂不支持该文件类型。'));
       return;
     }
-    const currentDoc = view.state.doc.toString();
-    if (currentDoc.length > 0) {
-      suppressDirtyRef.current = true;
-      view.dispatch({ changes: { from: 0, to: currentDoc.length, insert: '' } });
-    }
-    setEditorValue('');
+    const session = { path: activePath, synced: false };
+    liveSessionRef.current = session;
+    applyEditorLock();
+    const known = filesRef.current[activePath]; // else openFile() shows it when it arrives
+    if (known !== undefined) setEditorDoc(known);
     setIsDirty(false);
+    const joiningTimer = window.setTimeout(() => setShowJoining(true), 400); // not worth a flicker when it is quick
 
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
@@ -1721,6 +1754,15 @@ export default function EditorPage() {
       doc: ydoc,
       awareness,
       onStatus: setCollabStatus,
+      onSynced: () => {
+        if (session.synced) return; // a reconnect: the editor is already bound, and edits made offline were merged
+        session.synced = true;
+        setEditorDoc(ytext.toString()); // before binding, so that this is not an edit of the shared text
+        view.dispatch({ effects: collabCompartment.reconfigure(liveEditing(ytext, awareness, undo)) });
+        applyEditorLock();
+        window.clearTimeout(joiningTimer);
+        setShowJoining(false);
+      },
       onError: (error) => setStatus(t('协作连接失败: {{error}}', { error })),
       onClosed: ({ reason, path, to }) => {
         // Someone (maybe this tab) renamed or deleted the file: follow it, or fall back to the main file.
@@ -1747,7 +1789,6 @@ export default function EditorPage() {
     collabProviderRef.current = provider;
     const undo = new Y.UndoManager(ytext);
     collabDocRef.current = { doc: ydoc, text: ytext, awareness, undo };
-    view.dispatch({ effects: collabCompartment.reconfigure(liveEditing(ytext, awareness, undo)) });
     collabActiveRef.current = true;
     provider.connect();
 
@@ -1775,6 +1816,10 @@ export default function EditorPage() {
       collabDocRef.current = null;
       ydoc.destroy();
       view.dispatch({ effects: collabCompartment.reconfigure(ownUndo()) });
+      liveSessionRef.current = null;
+      applyEditorLock();
+      window.clearTimeout(joiningTimer);
+      setShowJoining(false);
       setCollabPeers([]);
     };
   }, [activePath, collabCompartment, collabEnabled, collabName, collabServer, collabToken, projectId, t]);
@@ -1812,6 +1857,7 @@ export default function EditorPage() {
     if (!res.restored) return;
     if (showingVersion) setPdfUrl(showingVersion.backUrl);
     setFiles({});
+    unsavedRef.current.clear();
     const items = await refreshTree(true, true); // opens the main file itself if the open one no longer exists
     if (activePath && items.some((item) => item.path === activePath)) await reloadOpenFile(activePath);
     setVersionsRefresh((n) => n + 1);
@@ -1833,6 +1879,7 @@ export default function EditorPage() {
 
   /** The server wrote `path`: forget the text kept of it, and show the new one if it is open. */
   const fileChangedOnServer = async (path: string) => {
+    unsavedRef.current.delete(path);
     setFiles((prev) => {
       const next = { ...prev };
       delete next[path];
@@ -1894,6 +1941,7 @@ export default function EditorPage() {
         const programmatic = suppressDirtyRef.current;
         setEditorValue(value);
         if (!programmatic && !collabActiveRef.current) {
+          if (activePathRef.current) unsavedRef.current.set(activePathRef.current, value);
           setIsDirty(true);
         } else {
           suppressDirtyRef.current = false;
@@ -2049,7 +2097,12 @@ export default function EditorPage() {
 
   /** `fresh` skips the in-memory copy (after the server changed files behind the editor's back, e.g. a restore). */
   const openFile = async (filePath: string, fresh = false) => {
-    const switching = activePathRef.current !== filePath;
+    const leaving = activePathRef.current;
+    const switching = leaving !== filePath;
+    if (switching && unsavedRef.current.has(leaving)) { // autosave has not come round yet; the other file does not wait
+      saveUnsaved(leaving).catch((err) => setStatus(t('{{path}} could not be saved. Open it to try again. {{error}}', { path: leaving, error: String(err) })));
+    }
+    if (fresh) unsavedRef.current.delete(filePath);
     setActivePath(filePath);
     activePathRef.current = filePath;
     setSelectedPath(filePath);
@@ -2065,15 +2118,15 @@ export default function EditorPage() {
         return next;
       });
     }
-    if (!fresh && Object.prototype.hasOwnProperty.call(files, filePath)) {
+    if (!fresh && (unsavedRef.current.has(filePath) || Object.prototype.hasOwnProperty.call(files, filePath))) {
       if (fileLoadingRef.current) { // an earlier click is still loading; this file is here already
         fileLoadingRef.current = false;
         applyEditorLock();
       }
-      const cached = files[filePath] ?? '';
+      const cached = unsavedRef.current.get(filePath) ?? files[filePath] ?? '';
       const collabTextFile = collabEnabled && isTextPath(filePath);
-      setEditorValue(collabTextFile ? '' : cached);
-      setIsDirty(false);
+      if (switching || !collabTextFile) setEditorValue(cached); // the open live file's text is the shared one
+      setIsDirty(unsavedRef.current.has(filePath)); // still, if saving it failed: autosave tries again
       if (!collabTextFile) {
         setEditorDoc(cached);
         if (switching) forgetUndo();
@@ -2099,11 +2152,12 @@ export default function EditorPage() {
     // Another file was clicked while this one loaded: keep the text for later, but do not show it under that name.
     if (activePathRef.current !== filePath) return data.content;
     const collabTextFile = collabEnabled && isTextPath(filePath);
-    setEditorValue(collabTextFile ? '' : data.content);
+    const live = liveSessionRef.current?.path === filePath ? liveSessionRef.current : null; // may have started meanwhile
     setIsDirty(false);
-    if (!collabTextFile) {
-      setEditorDoc(data.content);
-      forgetUndo();
+    if (!live?.synced) { // once in step, the shared text is newer than what was fetched
+      setEditorValue(data.content);
+      if (!collabTextFile || live) setEditorDoc(data.content);
+      if (!collabTextFile) forgetUndo();
     }
     return data.content;
   };
@@ -2312,10 +2366,11 @@ export default function EditorPage() {
         }
         return;
       }
+      if (fileLoadingRef.current) return; // the editor still shows another file's text
       setIsSaving(true);
       try {
-        await writeFile(projectId, activePath, editorValue);
-        setIsDirty(false);
+        if (!unsavedRef.current.has(activePath)) unsavedRef.current.set(activePath, editorValue);
+        await saveUnsaved(activePath);
         setSavePulse(true);
         window.setTimeout(() => setSavePulse(false), 1200);
         if (!opts?.silent) {
@@ -2327,12 +2382,12 @@ export default function EditorPage() {
         setIsSaving(false);
       }
     },
-    [activePath, editorValue, projectId, t, viewing]
+    [activePath, editorValue, projectId, saveUnsaved, t, viewing]
   );
 
   const writeFileCompat = useCallback(
     async (path: string, content: string) => {
-      if (collabActiveRef.current && collabDocRef.current && path === activePath) {
+      if (collabActiveRef.current && !joiningLive() && collabDocRef.current && path === activePath) {
         const { doc, text } = collabDocRef.current;
         doc.transact(() => {
           text.delete(0, text.length);
@@ -2372,6 +2427,36 @@ export default function EditorPage() {
       }
     };
   }, [activePath, editorValue, isDirty, saveActiveFile, collabEnabled]);
+
+  /** Turn live editing on. The editor then takes the server's text, so what autosave has not written yet goes first (#302). */
+  const startLiveEditing = async () => {
+    if (collabEnabled) return;
+    try {
+      while (unsavedRef.current.size) await saveAllUnsaved(); // again for what is typed during the save
+    } catch (err) {
+      setStatus(t('Live editing was not turned on, because your last changes could not be saved: {{error}}', { error: String(err) }));
+      return;
+    }
+    flushSync(() => setCollabEnabled(true)); // joins (and locks the editor) now, before another key can arrive
+  };
+
+  // Leaving the editor saves what is left; closing or reloading the tab starts saving and lets the browser ask first.
+  useEffect(() => {
+    const unsaved = unsavedRef.current;
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (!unsaved.size) return;
+      for (const path of unsaved.keys()) void saveUnsaved(path).catch(() => undefined);
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      const left = [...unsaved];
+      unsaved.clear();
+      if (left.length) void savesRef.current.catch(() => undefined).then(() => Promise.all(left.map(([path, text]) => writeFile(projectId, path, text)))).catch(() => undefined);
+    };
+  }, [projectId, saveUnsaved]);
 
   const createBibFile = async () => {
     if (!projectId) return;
@@ -3073,6 +3158,7 @@ export default function EditorPage() {
     try {
       const result = await deleteFile(projectId, target);
       if (result.ok) {
+        moveUnsaved(target, null);
         // If deleted file was the active file, clear it
         if (target === activePath) {
           setActivePath('');
@@ -3101,7 +3187,9 @@ export default function EditorPage() {
       const to = parent ? `${parent}/${value}` : value;
       const entry = tree.find((item) => item.path === from);
       const fromName = from.split('/').pop() || '';
+      await saveAllUnsaved().catch(() => undefined); // what cannot be saved now moves along below
       await renamePath(projectId, from, to);
+      moveUnsaved(from, to); // typed while it was being renamed
       if (activePath === from) {
         setActivePath(to);
         activePathRef.current = to;
@@ -3148,7 +3236,9 @@ export default function EditorPage() {
     if (!fileName) return;
     const target = folderPath ? `${folderPath}/${fileName}` : fileName;
     if (target === fromPath) return;
+    await saveAllUnsaved().catch(() => undefined);
     await renamePath(projectId, fromPath, target);
+    moveUnsaved(fromPath, target);
     if (activePath === fromPath) {
       setActivePath(target);
       activePathRef.current = target;
@@ -3654,10 +3744,7 @@ export default function EditorPage() {
     let failedVersion = 0; // a failed compile saved as a version, reported in the status bar
     try {
       // The server compiles what is saved; autosave waits 1.5 s, so write the open file now.
-      if (!collabActiveRef.current && isDirty && activePath) {
-        await writeFile(projectId, activePath, editorValue);
-        setIsDirty(false);
-      }
+      await saveAllUnsaved();
       // The server compiles what is saved; this only checks that the file to build exists. Check the path, not the
       // text: while the open file is still loading the editor's text is '' and the file would look missing (#206).
       const { files: serverFiles } = await getAllFiles(projectId);
@@ -4059,7 +4146,7 @@ export default function EditorPage() {
     const view = cmViewRef.current;
     // The file in the editor changes there, for one reason: Undo. In a live session that edit goes through the shared
     // document, like the server does for every other file somebody has open.
-    if (view && item.filePath === activePathRef.current && !fileLoadingRef.current) {
+    if (view && item.filePath === activePathRef.current && !fileLoadingRef.current && !joiningLive()) {
       const current = view.state.doc.toString();
       const text = rebase(item, current);
       if (text === null) return null;
@@ -4997,6 +5084,7 @@ export default function EditorPage() {
             <span className="op-truncate ed-center-file">{activePath || t('未选择文件')}</span>
             {currentHeading && <span className="op-truncate ed-center-heading op-hide-sm">{currentHeading.title}</span>}
             <div className="op-fill" />
+            {showJoining && <Badge tone="info" icon="loader" spin>{t('Connecting to live editing…')}</Badge>}
             <SegmentedControl
               label={t('View mode')}
               value={viewMode}
@@ -5417,7 +5505,7 @@ export default function EditorPage() {
                       />
                       <button
                         className="op-btn op-btn-secondary"
-                        onClick={() => setCollabEnabled((prev) => !prev)}
+                        onClick={() => { if (collabEnabled) setCollabEnabled(false); else void startLiveEditing(); }}
                         disabled={viewing || !activePath || !isTextPath(activePath)}
                       >
                         {collabEnabled ? t('断开') : t('连接')}
@@ -5427,7 +5515,7 @@ export default function EditorPage() {
                       <InviteLinks
                         projectId={projectId}
                         linkFor={(token) => `${(normalizeServerUrl(collabServer) || window.location.origin).replace(/\/$/, '')}/collab?token=${encodeURIComponent(token)}`}
-                        onCreated={() => setCollabEnabled(true)}
+                        onCreated={() => void startLiveEditing()}
                         onStatus={setStatus}
                       />
                     )}
