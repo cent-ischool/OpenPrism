@@ -151,9 +151,9 @@ export function currentToken(): string {
 }
 
 // ─── URL tokens ───
-// <img>/<object>, EventSource and WebSocket cannot send headers, so their URLs carry `?token=`. That is never the
-// account's or the invite's own token: it is a short-lived token the server mints for one project (or for the arXiv
-// import), kept in memory only and renewed before it expires. Never put any other credential in a URL.
+// <img>/<object> and WebSocket cannot send headers, so their URLs carry `?token=`. That is never the account's or the
+// invite's own token: it is a short-lived token the server mints for one project, kept in memory only and renewed before
+// it expires. Never put any other credential in a URL.
 
 type UrlTokenEntry = { token: string; expires: number; timer?: ReturnType<typeof setTimeout> };
 const URL_TOKEN_RENEW_MS = 10 * 60_000;
@@ -173,13 +173,13 @@ function forgetUrlTokens() {
   urlTokenRequests.clear();
 }
 
-/** The cached URL token for a project id (or 'import'), or '' when there is none yet: call ensureUrlToken first. */
+/** The cached URL token for a project id, or '' when there is none yet: call ensureUrlToken first. */
 export function cachedUrlToken(key: string): string {
   const entry = urlTokens.get(key);
   return entry && entry.expires > Date.now() ? entry.token : '';
 }
 
-/** A URL token for a project id (or 'import'), minted when missing or close to expiry; concurrent callers share one request. */
+/** A URL token for a project id, minted when missing or close to expiry; concurrent callers share one request. */
 export function ensureUrlToken(key: string): Promise<string> {
   const entry = urlTokens.get(key);
   if (entry && entry.expires - Date.now() > URL_TOKEN_RENEW_MS) return Promise.resolve(entry.token);
@@ -187,7 +187,7 @@ export function ensureUrlToken(key: string): Promise<string> {
   if (pending) return pending;
   const request = (async () => {
     try {
-      const body = key === 'import' ? { scope: 'import' } : { scope: 'project', projectId: key };
+      const body = { scope: 'project', projectId: key };
       const res = await apiFetch('/api/url-token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = (await res.json()) as { ok?: boolean; token?: string; expiresIn?: number; error?: string };
       if (!res.ok || !data.token || !data.expiresIn) throw new Error(data.error || `Could not get a link token (${res.status})`);

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import uuid
 from datetime import timedelta
 from unittest import mock
 
@@ -141,6 +142,13 @@ class CollabTestBase(TransactionTestCase):
     def setUp(self):
         assert settings.REDIS_URL.endswith('/15') or 'TEST_REDIS_URL' in os.environ  # never the dev database
         redis.Redis.from_url(settings.REDIS_URL).flushdb()  # the tests' own database: logs and holders of earlier runs go
+        # Pub/sub is shared by all database numbers and test databases reuse the same document ids, so without names of its
+        # own a run gets the edits and cursors of another one, or of the dev stack (#213).
+        run = uuid.uuid4().hex
+        for name in ('channel', 'doc_channel', 'project_channel'):
+            patcher = mock.patch.object(coord, name, lambda key, real=getattr(coord, name): f'test:{run}:{real(key)}')
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.user = make_user('owner@example.com')
         self.workspace = self.user.memberships.first().workspace
         self.project = Project.objects.create(workspace=self.workspace, name='Collab')
@@ -297,8 +305,6 @@ class AuthTests(CollabTestBase):
         other = await self.db(Project.objects.create, workspace=self.workspace, name='Other')
         for_other = await self.db(lambda: urltokens.mint(self.user, urltokens.PROJECT, other.id)[0])
         self.assertEqual(await self.closes_with(m, token=for_other, raw=True), 1008)      # minted for another project
-        for_import = await self.db(lambda: urltokens.mint(self.user, urltokens.IMPORT)[0])
-        self.assertEqual(await self.closes_with(m, token=for_import, raw=True), 1008)     # wrong scope
         with override_settings(URL_TOKEN_SECONDS=1):
             stale = await self.db(lambda: urltokens.mint(self.user, urltokens.PROJECT, self.pid)[0])
             await asyncio.sleep(3.5)  # margin: the dev clock can step back about a second
@@ -717,7 +723,7 @@ class CrashTests(CollabTestBase):
         self.assertEqual((await self.log_len(ma), await self.log_len(mb)), (0, 0))
         await a.disconnect(), await b.disconnect()
 
-    @override_settings(COLLAB_AWARENESS_TIMEOUT_SECONDS=2)
+    @override_settings(COLLAB_AWARENESS_TIMEOUT_SECONDS=20)
     async def test_cursors_of_a_dead_replica_expire(self):
         ma, mb = self.manager(), self.manager()
         a, b = await self.join(ma, name='alice'), await self.join(mb, name='bob')
@@ -726,8 +732,13 @@ class CrashTests(CollabTestBase):
         await crash(ma)                                                             # alice's replica never says goodbye
         await settle(b)
         self.assertEqual(b.peers(), ['alice'])
-        await asyncio.sleep(2.2)
-        await settle(b)
+        cursors = self.room(mb).awareness.meta
+        for client in cursors.keys() - {b.doc.client_id}:
+            cursors[client]['lastUpdated'] -= 20_000                                # 20 s pass for alice's cursor
+        for _ in range(60):                                                         # the sweep runs every 2 s
+            await settle(b, rounds=1)
+            if not b.peers():
+                break
         self.assertEqual(b.peers(), [])                                             # expired and broadcast
         c = await self.join(mb, name='carol')
         await settle(c)
@@ -813,7 +824,7 @@ class RestTests(CollabTestBase):
         self.assertEqual(APIClient().get(f'/api/projects/{self.pid}/blob', {'path': 'a.png', 'token': token}).status_code, 200)
         other = Project.objects.create(workspace=self.workspace, name='Private')
         self.assertEqual(g.post('/api/url-token', {'scope': 'project', 'projectId': str(other.id)}, format='json').status_code, 404)
-        self.assertEqual(g.post('/api/url-token', {'scope': 'import'}, format='json').status_code, 403)
+        self.assertEqual(g.post('/api/projects/import-arxiv', {'arxivIdOrUrl': '2101.00001'}, format='json').status_code, 403)
         # the invite token itself is a full credential: never accepted in a URL
         self.assertEqual(APIClient().get(f'/api/projects/{self.pid}/blob', {'path': 'a.png', 'token': self.viewer_token}).status_code, 401)
         self.assertEqual(APIClient().get(f'/api/projects/{self.pid}/blob', {'path': 'a.png', 'token': 'op2.bad'}).status_code, 401)

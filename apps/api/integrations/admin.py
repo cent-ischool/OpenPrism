@@ -12,10 +12,10 @@ from .models import CredentialEvent, LlmUsage
 
 @admin.register(LlmUsage)
 class LlmUsageAdmin(ReadOnlyAdmin):
-    list_display = ('day', 'user', 'workspace', 'source', 'count')
+    list_display = ('day', 'user', 'workspace', 'source', 'count', 'input_tokens', 'output_tokens')
     list_filter = ('source', 'day')
     search_fields = ('user__email', 'workspace__name')
-    fields = ('day', 'user', 'workspace', 'source', 'count')
+    fields = ('day', 'user', 'workspace', 'source', 'count', 'input_tokens', 'output_tokens')
     list_select_related = ('user', 'workspace')
 
 

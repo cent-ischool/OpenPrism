@@ -46,13 +46,13 @@ def wants_async(request):
     return value is True or str(value).lower() in ('1', 'true')
 
 
-def run_job(request, job_type, params, paid, project=None, job_id=None, charged=False):
+def run_job(request, job_type, params, paid, project=None, job_id=None, usage_id=None):
     """`paid` is usage.resolve()'s (public, secrets, source); the job is charged to it (policy, daily limits) first,
-    unless the view already did (`charged`)."""
+    unless the view already did (`usage_id`, from charge())."""
     public, secrets, source = paid
-    if not charged and not (job_id and cancel.requested(request.user.id, job_id)):  # cancelled already: it will not run
-        usage.charge(request, source, project.workspace if project else None, paid=paid)
-    params = {**params, 'llmConfig': public, 'keySource': source}
+    if not usage_id and not (job_id and cancel.requested(request.user.id, job_id)):  # cancelled already: it will not run
+        usage_id = usage.charge(request, source, project.workspace if project else None, paid=paid)
+    params = {**params, 'llmConfig': public, 'keySource': source, 'usageId': usage_id}
     job = Job.objects.create(id=job_id or uuid.uuid4(), type=job_type, user=request.user, project=project, params=params)
     if cancel.requested(request.user.id, job.id):
         cancel.end(job)
@@ -171,14 +171,14 @@ def vision_latex(request):
         save = Membership.objects.filter(workspace_id=project.workspace_id, user=request.user,
                                          role__in=Membership.WRITE_ROLES).exists()
     paid = usage.resolve(request, project.workspace if project else None, public, secrets, project=project)
-    usage.charge(request, paid[2], project.workspace if project else None, paid=paid)  # before storing the upload
+    usage_id = usage.charge(request, paid[2], project.workspace if project else None, paid=paid)  # before storing the upload
     job_id = uuid.uuid4()
     key = f'jobs/{job_id}/input'
     storage.put_bytes(key, image.read(), image.content_type or 'image/png')
     params = {'imageKey': key, 'imageName': getattr(image, 'full_path', image.name), 'imageType': image.content_type or 'image/png',
               'mode': request.data.get('mode') or 'equation', 'prompt': request.data.get('prompt') or '',
               'saveToProject': save}
-    return run_job(request, Job.VISION, params, paid, project, job_id, charged=True)
+    return run_job(request, Job.VISION, params, paid, project, job_id, usage_id=usage_id)
 
 
 @api_view(['POST'])

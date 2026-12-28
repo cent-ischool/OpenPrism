@@ -1,6 +1,7 @@
 """Rotating CREDENTIAL_ENCRYPTION_KEY and DJANGO_SECRET_KEY (#117): the runbook in deploy/helm/README.md, as tests."""
 import base64
 import io
+import uuid
 
 from allauth.mfa.models import Authenticator
 from django.core import signing
@@ -141,7 +142,7 @@ class SecretKeyRotationTests(TestCase):
     def test_url_tokens_survive_a_rotation_with_the_old_key_as_fallback(self):
         user = make_user('url@example.com')
         with override_settings(SECRET_KEY=self.OLD_KEY, SECRET_KEY_FALLBACKS=[]):
-            token, _ = urltokens.mint(user, urltokens.IMPORT)
+            token, _ = urltokens.mint(user, urltokens.PROJECT, uuid.uuid4())
         with override_settings(SECRET_KEY=self.NEW_KEY, SECRET_KEY_FALLBACKS=[self.OLD_KEY]):
             principal, claims = urltokens.verify(token)
             self.assertEqual(principal.pk, user.pk)

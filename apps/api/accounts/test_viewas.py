@@ -307,11 +307,9 @@ class UrlTokenTests(ViewAsCase):
         viewas.stop(self.session)
         self.assertEqual(APIClient().get(url).status_code, 401)
 
-    def test_no_import_token_and_no_import(self):
-        self.assertEqual(self.viewer.post('/api/url-token', {'scope': 'import'}, format='json').status_code, 403)
-        self.ann.view_as = self.session
-        token, _ = urltokens.mint(self.ann, urltokens.IMPORT)
-        self.assertEqual(APIClient().get(f'/api/projects/import-arxiv-sse?arxivIdOrUrl=2301.00001&token={token}').status_code, 403)
+    def test_no_import(self):
+        res = self.viewer.post('/api/projects/import-arxiv', {'arxivIdOrUrl': '2301.00001'}, format='json')
+        self.assertEqual(res.status_code, 403)
 
     def test_a_live_editing_room_is_refused(self):
         join = authorize.func.__wrapped__   # the function itself: its thread pool does not see this test's transaction

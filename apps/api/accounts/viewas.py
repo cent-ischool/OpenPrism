@@ -39,8 +39,7 @@ HIDDEN = 'This is not shown while you view an account as an administrator.'
 ENDED = 'Viewing this account has ended.'
 
 # What a viewing superadmin may read. Not here, on purpose: sign-in methods, sign-in history, two-factor status, the
-# email change, credential history, everything about the person's Zotero or AI keys, and the arXiv import, which is a GET
-# that creates a project.
+# email change, credential history and everything about the person's Zotero or AI keys.
 READABLE = {
     'api/health', 'api/config', 'api/status',
     'api/auth/me',

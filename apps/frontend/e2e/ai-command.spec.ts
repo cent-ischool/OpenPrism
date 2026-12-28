@@ -51,7 +51,8 @@ async function stubAgent(page: Page, propose: (body: any) => { path: string; ori
 async function openEditor(page: Page, session: Session, projectId: string) {
   await signIn(page, session);
   await page.goto(`/editor/${projectId}`);
-  await page.waitForSelector('.cm-editor');
+  // The editor is on screen before a file is in it, and until then Ctrl+K has nothing to ask about (#286).
+  await expect(page.locator('.cm-content')).toContainText('\\documentclass');
 }
 
 const bar = (page: Page) => page.getByRole('dialog', { name: 'Ask AI' });

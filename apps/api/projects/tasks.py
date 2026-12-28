@@ -38,7 +38,7 @@ def import_arxiv(job_id):
             log.exception('arxiv import %s crashed', job_id)
             metrics.job_crashed(job.type)
         return finish(job, Job.FAILED, t(lang, 'arxiv_download_failed', error=str(exc)))
-    finish(job, Job.SUCCESS, '', {'projectId': str(project.id)})
+    finish(job, Job.SUCCESS, '', {'body': {'ok': True, 'projectId': str(project.id)}})
 
 
 @shared_task(name='projects.tasks.cleanup_pending_uploads', ignore_result=True)

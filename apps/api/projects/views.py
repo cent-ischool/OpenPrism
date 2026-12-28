@@ -1,7 +1,5 @@
 """Project / file endpoints. URLs and response shapes follow apps/frontend/src/api/client.ts."""
 import base64
-import json
-import time
 import zipfile
 from datetime import timezone as dt_timezone
 
@@ -18,7 +16,6 @@ from rest_framework.response import Response
 
 from ai import arxiv
 from ai.i18n import get_lang
-from accounts import viewas
 from collab.auth import IsUserOrGuest
 from common import ratelimit, urltokens
 from common.uploads import PathMultiPartParser, upload_path
@@ -470,77 +467,36 @@ def convert_template(request, pk):
     return Response({'ok': True, 'mainFile': template_main, 'changedFiles': changed})
 
 
-# ---- arXiv import (server-sent events) --------------------------------------------------------------
+# ---- URL tokens ------------------------------------------------------------------------------------
 
 @api_view(['POST'])
 @permission_classes([IsUserOrGuest])
 def url_token(request):
-    """Mint a short-lived token for `?token=` URLs: scope `project` (that project's files, PDFs, versions, job PDFs and
-    collaboration websocket; members and that project's invite guests) or `import` (the arXiv import stream; accounts).
-    Header credentials only: a URL token cannot mint another."""
+    """Mint a short-lived token for `?token=` URLs of one project (its files, PDFs, versions, job PDFs and collaboration
+    websocket), for members and that project's invite guests. Header credentials only: a URL token cannot mint another."""
     b = request.data if isinstance(request.data, dict) else {}
-    scope = b.get('scope') or urltokens.PROJECT
-    if scope == urltokens.IMPORT:
-        if getattr(request.user, 'is_guest', False):
-            raise PermissionDenied('Guests cannot import projects.')
-        if viewas.viewing(request):
-            raise PermissionDenied(viewas.REFUSED)
-        token, expires = urltokens.mint(request.user, urltokens.IMPORT)
-    elif scope == urltokens.PROJECT:
-        project = get_project(request, b.get('projectId'))
-        token, expires = urltokens.mint(request.user, urltokens.PROJECT, project.id)
-    else:
-        return fail('scope must be project or import.')
+    if (b.get('scope') or urltokens.PROJECT) != urltokens.PROJECT:
+        return fail('scope must be project.')
+    project = get_project(request, b.get('projectId'))
+    token, expires = urltokens.mint(request.user, urltokens.PROJECT, project.id)
     return Response({'ok': True, 'token': token, 'expiresAt': expires.isoformat().replace('+00:00', 'Z'),
                      'expiresIn': settings.URL_TOKEN_SECONDS})  # clients count from receipt: their clock may be off
 
 
-def _sse(event, data):
-    return f'event: {event}\ndata: {json.dumps(data)}\n\n'.encode()
+# ---- arXiv import ----------------------------------------------------------------------------------
 
-
-@api_view(['GET'])
-@authentication_classes([UrlTokenAuthentication])
-def import_arxiv_sse(request):
-    """Create a project from an arXiv paper. EventSource cannot set headers, so auth is `?token=`.
-
-    The download/extract runs in a worker (queue `import`); this response just relays its progress.
-    """
-    claims = urltokens.claims_of(request)
-    if getattr(request.user, 'is_guest', False) or (claims and claims.scope != urltokens.IMPORT):
-        raise PermissionDenied('This link cannot start an import.')
-    arxiv_id = arxiv.extract_id(request.query_params.get('arxivIdOrUrl'))
-    headers = {'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'}  # no proxy buffering, or events arrive in a lump
+@api_view(['POST'])
+def import_arxiv_start(request):
+    """Create a project from an arXiv paper in a worker (queue `import`). Poll GET /api/jobs/<jobId>: `progress` while
+    it runs, `result.projectId` when it is done."""
+    b = request.data if isinstance(request.data, dict) else {}
+    arxiv_id = arxiv.extract_id(b.get('arxivIdOrUrl'))
     if not arxiv_id:
-        return StreamingHttpResponse(iter([_sse('error', {'error': 'Invalid arXiv ID.'})]),
-                                     content_type='text/event-stream', headers=headers)
-    if ratelimit.hit('ai', ratelimit.ident_for(request.user), settings.AI_RATE_PER_MINUTE):
-        return StreamingHttpResponse(iter([_sse('error', {'error': 'Too many requests: try again in a minute.'})]),
-                                     content_type='text/event-stream', headers=headers)
-    workspace = _default_workspace(request.user, request.query_params.get('workspaceId'))
-    name = request.query_params.get('projectName') or f'arxiv-{arxiv_id}'
+        return fail('Invalid arXiv ID.')
+    workspace = _default_workspace(request.user, b.get('workspaceId'))
+    ratelimit.enforce('ai', request.user, settings.AI_RATE_PER_MINUTE)
     job = Job.objects.create(type=Job.IMPORT, user=request.user, params={
-        'arxivId': arxiv_id, 'name': name, 'workspaceId': str(workspace.id),
+        'arxivId': arxiv_id, 'name': str(b.get('projectName') or f'arxiv-{arxiv_id}'), 'workspaceId': str(workspace.id),
         'lang': get_lang(request.headers.get('x-lang'))})
     import_arxiv.delay(str(job.id))
-
-    def stream():
-        deadline = time.monotonic() + 960
-        last = None
-        while time.monotonic() < deadline:
-            job.refresh_from_db()
-            progress = job.result.get('progress')
-            if progress and progress != last:
-                last = progress
-                yield _sse('progress', progress)
-            if job.status == Job.SUCCESS:
-                project = Project.objects.get(pk=job.result['projectId'])
-                yield _sse('done', {'ok': True, 'project': project_meta(project)})
-                return
-            if job.status == Job.FAILED:
-                yield _sse('error', {'error': job.error})
-                return
-            time.sleep(0.4)
-        yield _sse('error', {'error': 'Import timed out.'})
-
-    return StreamingHttpResponse(stream(), content_type='text/event-stream', headers=headers)
+    return Response({'ok': True, 'jobId': str(job.id), 'status': job.status})

@@ -66,11 +66,11 @@ def _create_job(request, mode, b):
         return None, bad('You do not have a workspace you can write to.', 403)
     paid = usage.resolve(request, workspace, *split_llm_config(b.get('llmConfig')), project=source)
     public, secrets, key_source = paid
-    usage.charge(request, key_source, workspace, paid=paid)
+    usage_id = usage.charge(request, key_source, workspace, paid=paid)
     params = {
         'mode': mode, 'sourceProjectId': str(source.id) if source else '', 'sourceMainFile': b.get('sourceMainFile') or '',
         'targetMainFile': b['targetMainFile'], 'engine': b.get('engine') or 'pdflatex',
-        'layoutCheck': bool(b.get('layoutCheck')), 'llmConfig': public, 'keySource': key_source,
+        'layoutCheck': bool(b.get('layoutCheck')), 'llmConfig': public, 'keySource': key_source, 'usageId': usage_id,
     }
     if mode == 'mineru':
         mineru_cfg = mineru.public_part(b.get('mineruConfig'))
