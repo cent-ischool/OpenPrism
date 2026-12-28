@@ -1471,6 +1471,7 @@ export default function EditorPage() {
   const [status, setStatus] = useState<string>('');
   const [rightView, setRightView] = useState<'pdf' | 'figures' | 'diff' | 'log' | 'toc' | 'review'>('pdf');
   const [selectedFigure, setSelectedFigure] = useState<string>('');
+  const pickedFigureRef = useRef({ path: '', tex: '' }); // chosen by the person, and the .tex file it was chosen beside
   const [diffFocus, setDiffFocus] = useState<PendingChange | null>(null);
   const [initialLayout] = useState(loadEditorLayout);
   const [leftView, setLeftView] = useState<LeftView>(initialLayout.leftView);
@@ -3401,7 +3402,7 @@ export default function EditorPage() {
   const handleFileSelect = async (path: string) => {
     setSelectedPath(path);
     if (isFigureFile(path)) {
-      setSelectedFigure(path);
+      pickFigure(path);
       setRightView('figures');
       return;
     }
@@ -3756,9 +3757,19 @@ export default function EditorPage() {
   );
 
   useEffect(() => {
-    // Follow the current .tex file; a figure picked in the file tree is kept until the list changes.
+    // Follow the current .tex file. A figure the person picked stays, also one the file does not include (they may be
+    // about to write that line, #300), until they open another .tex file or the figure is gone.
+    const picked = pickedFigureRef.current;
+    if (picked.path && !picked.tex) picked.tex = currentTex; // picked before the project's first file was open
+    if (picked.path && picked.tex === currentTex && knownPaths.has(picked.path)) return;
+    pickedFigureRef.current = { path: '', tex: '' };
     setSelectedFigure((prev) => (figureFiles.some((item) => item.path === prev) ? prev : figureFiles[0]?.path ?? ''));
-  }, [figureFiles]);
+  }, [figureFiles, currentTex, knownPaths]);
+
+  const pickFigure = (path: string) => {
+    pickedFigureRef.current = { path, tex: currentTex };
+    setSelectedFigure(path);
+  };
 
   useEffect(() => {
     setPdfAnnotations([]);
@@ -5234,7 +5245,7 @@ export default function EditorPage() {
                             value={selectedFigure}
                             placeholder={t('选择图片进行预览。')}
                             options={(selectedFigure && !figureFiles.some((item) => item.path === selectedFigure) ? [{ path: selectedFigure }, ...figureFiles] : figureFiles).map((item) => ({ value: item.path, label: item.path }))}
-                            onChange={(v) => setSelectedFigure(v)}
+                            onChange={pickFigure}
                           />
                         </div>
                         {selectedFigure && (
